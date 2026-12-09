@@ -1,0 +1,58 @@
+'use strict';
+// Minimal HTTP(S) client with redirects, timeouts, size limits and optional self-signed TLS.
+const http = require('http');
+const https = require('https');
+
+function request(url, { method = 'GET', timeout = 8000, maxBytes = 5e6, insecure = true, headers = {}, redirects = 4 } = {}) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(url.replace(/^webcal:/i, 'https:')); } catch { return reject(new Error('bad url')); }
+    if (!/^https?:$/.test(u.protocol)) return reject(new Error('unsupported protocol'));
+    const lib = u.protocol === 'https:' ? https : http;
+    const started = Date.now();
+    const req = lib.request(u, {
+      method,
+      rejectUnauthorized: !insecure,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; JarvisDashboard/1.0)', Accept: '*/*', ...headers },
+    }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+        res.resume();
+        const next = new URL(res.headers.location, u).toString();
+        return resolve(request(next, { method, timeout, maxBytes, insecure, headers, redirects: redirects - 1 }));
+      }
+      if (method === 'HEAD') { res.resume(); return resolve({ status: res.statusCode, headers: res.headers, body: Buffer.alloc(0), ms: Date.now() - started, url: u.toString() }); }
+      const chunks = []; let size = 0;
+      res.on('data', (c) => {
+        size += c.length;
+        if (size > maxBytes) { req.destroy(new Error('response too large')); return; }
+        chunks.push(c);
+      });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks), ms: Date.now() - started, url: u.toString() }));
+      res.on('error', reject);
+    });
+    req.setTimeout(timeout, () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function getJson(url, opts) {
+  const r = await request(url, opts);
+  if (r.status >= 400) throw new Error(`HTTP ${r.status}`);
+  return JSON.parse(r.body.toString('utf8'));
+}
+
+// Small TTL cache for expensive lookups.
+function cached(ttlMs) {
+  const store = new Map();
+  return async (key, fn) => {
+    const hit = store.get(key);
+    if (hit && hit.exp > Date.now()) return hit.value;
+    const value = await fn();
+    store.set(key, { value, exp: Date.now() + ttlMs });
+    if (store.size > 500) store.delete(store.keys().next().value);
+    return value;
+  };
+}
+
+module.exports = { request, getJson, cached };

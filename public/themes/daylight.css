@@ -1,0 +1,12 @@
+/* ===== Daylight — bright and minimal ===== */
+.theme-daylight {
+  --bg: #eef2f7; --bg-2: #ffffff;
+  --panel: rgba(255, 255, 255, .78); --panel-border: rgba(15, 23, 42, .08);
+  --text: #0f172a; --muted: #64748b; --accent: #2563eb; --accent-2: #0ea5e9; --on-accent: #fff;
+  --tile-bg: #ffffff; --tile-shadow: 0 6px 16px rgba(15, 23, 42, .12);
+  --input-bg: #f8fafc; --input-border: #dbe2ea;
+}
+.theme-daylight { background: linear-gradient(160deg, #f8fafc, #e2e8f0); background-attachment: fixed; }
+.theme-daylight .tile-label { text-shadow: none; }
+.theme-daylight .time { font-weight: 300; }
+.theme-daylight.has-bg .tile-label, .theme-daylight.has-bg .time, .theme-daylight.has-bg .date, .theme-daylight.has-bg .greeting { color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }

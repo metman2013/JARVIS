@@ -1,0 +1,15 @@
+{
+  "name": "jarvis-dashboard",
+  "version": "1.0.0",
+  "description": "Self-hosted multi-user home dashboard (Heimdall replacement) with widgets, folders, themes and Docker integration",
+  "private": true,
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "engines": { "node": ">=22.13" },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

@@ -1,0 +1,5 @@
+/* ===== Midnight — clean dark glass ===== */
+.theme-midnight { background: radial-gradient(ellipse at 20% 0%, #1d2a4a 0%, transparent 55%), radial-gradient(ellipse at 100% 100%, #2a1d4a 0%, transparent 50%), #0b0f17; background-attachment: fixed; }
+.theme-midnight .tile-icon { background: var(--tile-color, linear-gradient(160deg, #273349, #161d2b)); }
+.theme-midnight .time { font-weight: 200; }
+.theme-midnight .brand-title { background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }

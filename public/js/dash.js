@@ -1,0 +1,789 @@
+import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo } from './common.js';
+import { openSettings } from './settings.js';
+
+const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean)[0] || '');
+export const S = {
+  slug, cfg: null, me: null, info: null, editing: false, status: {}, drag: null,
+  weather: null, calendar: null, stats: null, docker: null, cal: { offset: 0, day: null }, timers: [],
+};
+
+// ------------------------------------------------------------------ boot
+async function boot() {
+  try {
+    [S.me, S.info] = await Promise.all([api('GET', `/api/u/${slug}/me`), api('GET', '/api/info')]);
+  } catch (e) {
+    document.body.classList.remove('loading');
+    $('#app').replaceChildren(el('div', { class: 'center-msg' }, el('h1', {}, 'Page not found'), el('a', { href: '/' }, 'Back to all pages')));
+    return;
+  }
+  if (!S.me.canView) {
+    applyTheme({ theme: S.me.theme, appearance: {} });
+    document.body.classList.remove('loading');
+    return loginScreen();
+  }
+  S.cfg = await api('GET', `/api/u/${slug}`);
+  applyTheme(S.cfg);
+  render();
+  bootSequence();
+  startTimers();
+  document.body.classList.remove('loading');
+}
+
+function loginScreen() {
+  const pw = el('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
+  const go = async (e) => {
+    e && e.preventDefault();
+    try { await api('POST', '/api/login', { slug, password: pw.value }); location.reload(); } catch (err) { toast(err.message, 'error'); pw.select(); }
+  };
+  $('#app').replaceChildren(el('div', { class: 'center-msg' },
+    el('form', { class: 'panel login-card', onsubmit: go },
+      el('div', { class: 'login-lock' }, svg(ICONS.lock)),
+      el('h1', {}, S.me.name), el('p', { class: 'muted' }, 'This page is private.'),
+      pw, el('button', { class: 'btn primary', type: 'submit' }, 'Unlock'))));
+  pw.focus();
+}
+
+export function applyTheme(cfg) {
+  const a = cfg.appearance || {};
+  $('#theme-css').href = `/themes/${encodeURIComponent(cfg.theme || 'midnight')}.css`;
+  document.body.className = `theme-${cfg.theme} tiles-${a.tileStyle || 'phone'}${S.editing ? ' editing' : ''}${a.showLabels === false ? ' no-labels' : ''}`;
+  document.documentElement.style.setProperty('--icon', `${a.iconSize || 64}px`);
+  document.documentElement.style.setProperty('--bg-dim', a.bgDim ?? 0.35);
+  document.documentElement.style.setProperty('--bg-blur', `${a.bgBlur || 0}px`);
+  $('#custom-css').textContent = a.customCss || '';
+  document.title = a.title || cfg.name || 'Dashboard';
+  setBackground(cfg);
+}
+
+let bgIndex = -1, bgLayer = 0, bgTimer = null;
+function setBackground(cfg) {
+  const list = (cfg.appearance && cfg.appearance.backgrounds) || [];
+  const layers = $$('#bg .bg-layer');
+  clearInterval(bgTimer);
+  document.body.classList.toggle('has-bg', list.length > 0);
+  if (!list.length) { layers.forEach((l) => (l.style.backgroundImage = '')); return; }
+  const show = (i) => {
+    bgIndex = i % list.length;
+    const next = layers[bgLayer ^ 1];
+    const img = new Image();
+    img.onload = () => {
+      next.style.backgroundImage = `url(${JSON.stringify(list[bgIndex])})`;
+      next.classList.add('on'); layers[bgLayer].classList.remove('on'); bgLayer ^= 1;
+    };
+    img.src = list[bgIndex];
+  };
+  const mins = +cfg.appearance.bgRotateMinutes || 0;
+  show(list.length > 1 ? Math.floor(Math.random() * list.length) : 0);
+  if (mins > 0 && list.length > 1) bgTimer = setInterval(() => show(bgIndex + 1), mins * 60000);
+}
+
+// ------------------------------------------------------------------ save
+let saveState = null;
+const doSave = debounce(async () => {
+  const { slug: _s, hasPassword, updatedAt, ...body } = S.cfg;
+  try {
+    await api('PUT', `/api/u/${slug}`, body);
+    setSaved('saved');
+  } catch (e) {
+    setSaved('error');
+    toast(`Save failed: ${e.message}`, 'error');
+  }
+}, 400);
+export function save() { setSaved('saving'); doSave(); }
+function setSaved(state) {
+  saveState = state;
+  const b = $('#save-ind');
+  if (b) { b.dataset.state = state; b.textContent = state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' : 'Not saved!'; }
+}
+
+// ------------------------------------------------------------------ render
+export function render() {
+  const cfg = S.cfg, a = cfg.appearance, w = cfg.widgets;
+  applyTheme(cfg);
+  const left = [], right = [];
+  const place = (key, node) => (w[key].side === 'right' ? right : left).push(node);
+  if (w.weather.enabled) place('weather', panel('weather', 'Weather', weatherBody()));
+  if (w.stats.enabled && (w.stats.public || S.me.canEdit)) place('stats', panel('stats', 'System', statsBody()));
+  if (w.calendar.enabled) place('calendar', panel('calendar', 'Calendar', calendarBody()));
+  if (w.docker.enabled && (w.docker.public || S.me.canEdit)) place('docker', panel('docker', 'Containers', dockerBody()));
+
+  const layout = el('main', { class: `layout${left.length ? '' : ' no-left'}${right.length ? '' : ' no-right'}` },
+    left.length ? el('aside', { class: 'col col-left' }, left) : null,
+    el('section', { class: 'center' }, hero(), el('div', { class: 'apps-grid', id: 'apps' })),
+    right.length ? el('aside', { class: 'col col-right' }, right) : null);
+
+  $('#app').replaceChildren(topbar(), layout, statusbar());
+  renderApps();
+  renderWeather(); renderStats(); renderCalendar(); renderDocker(); applyStatus(); tickClock();
+}
+
+function topbar() {
+  const a = S.cfg.appearance;
+  const canEdit = S.me.canEdit;
+  return el('header', { class: 'topbar' },
+    el('div', { class: 'brand' },
+      el('div', { class: 'brand-title' }, a.title || S.cfg.name),
+      a.subtitle ? el('div', { class: 'brand-sub' }, a.subtitle) : null),
+    S.cfg.widgets.search.enabled ? searchBox() : el('div'),
+    el('div', { class: 'top-actions' },
+      S.editing ? el('span', { id: 'save-ind', class: 'save-ind', 'data-state': saveState || 'saved' }, saveState === 'error' ? 'Not saved!' : 'Saved') : null,
+      S.editing ? el('button', { class: 'btn small', onclick: () => editApp(null) }, svg(ICONS.plus), 'App') : null,
+      S.editing ? el('button', { class: 'btn small', onclick: addFolder }, svg(ICONS.folder), 'Folder') : null,
+      canEdit ? el('button', { class: `icon-btn${S.editing ? ' active' : ''}`, title: S.editing ? 'Done editing' : 'Edit dashboard', onclick: toggleEdit }, svg(S.editing ? ICONS.check : ICONS.edit)) : null,
+      canEdit ? el('button', { class: 'icon-btn', title: 'Settings', onclick: () => openSettings() }, svg(ICONS.gear)) : null,
+      !canEdit ? el('button', { class: 'icon-btn', title: 'Log in to edit', onclick: loginModal }, svg(ICONS.lock)) : null,
+      el('a', { class: 'icon-btn', href: '/', title: 'All pages' }, svg(ICONS.grid))));
+}
+
+export function loginModal() {
+  const pw = el('input', { type: 'password', placeholder: S.me.hasPassword ? 'Page or admin password' : 'Admin password', autocomplete: 'current-password' });
+  const go = async () => {
+    try { await api('POST', '/api/login', { slug, password: pw.value }); m.close(); S.me = await api('GET', `/api/u/${slug}/me`); render(); toast('Unlocked', 'ok'); } catch (e) { toast(e.message, 'error'); pw.select(); }
+  };
+  pw.addEventListener('keydown', (e) => e.key === 'Enter' && go());
+  const m = modal({ title: 'Log in to edit', className: 'small', body: [pw], actions: [el('button', { class: 'btn primary', onclick: go }, 'Log in')] });
+}
+
+function toggleEdit() {
+  S.editing = !S.editing;
+  if (S.editing) loadDockerList();
+  render();
+}
+
+// ------------------------------------------------------------------ search
+const ENGINES = {
+  google: 'https://www.google.com/search?q=', ddg: 'https://duckduckgo.com/?q=', bing: 'https://www.bing.com/search?q=',
+  brave: 'https://search.brave.com/search?q=', startpage: 'https://www.startpage.com/do/search?q=', youtube: 'https://www.youtube.com/results?search_query=',
+};
+function allApps() {
+  const out = [];
+  for (const it of S.cfg.items) { if (it.type === 'folder') (it.items || []).forEach((a) => out.push({ ...a, folder: it.name })); else out.push(it); }
+  return out;
+}
+function searchBox() {
+  const s = S.cfg.widgets.search;
+  const input = el('input', { type: 'search', placeholder: 'Search apps or the web…  ( / )', autocomplete: 'off', spellcheck: 'false' });
+  const list = el('div', { class: 'search-results' });
+  let sel = 0, results = [];
+  const web = (q) => (s.engine === 'custom' && s.customUrl ? (s.customUrl.includes('%s') ? s.customUrl.replace('%s', encodeURIComponent(q)) : s.customUrl + encodeURIComponent(q)) : (ENGINES[s.engine] || ENGINES.google) + encodeURIComponent(q));
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    if (!q) { list.replaceChildren(); list.classList.remove('open'); return; }
+    results = allApps().filter((a) => a.name.toLowerCase().includes(q) || (a.url || '').toLowerCase().includes(q) || (a.description || '').toLowerCase().includes(q)).slice(0, 7);
+    results.sort((x, y) => (y.name.toLowerCase().startsWith(q) ? 1 : 0) - (x.name.toLowerCase().startsWith(q) ? 1 : 0));
+    results.push({ web: true, name: `Search the web for “${input.value.trim()}”`, url: web(input.value.trim()) });
+    sel = Math.min(sel, results.length - 1);
+    list.replaceChildren(...results.map((r, i) => el('a', { class: `sr${i === sel ? ' sel' : ''}`, href: safeUrl(r.url), target: S.cfg.appearance.openInNewTab ? '_blank' : null, rel: 'noopener' },
+      r.web ? el('span', { class: 'sr-icon' }, svg(ICONS.search)) : el('span', { class: 'sr-icon' }, iconNode(r)),
+      el('span', { class: 'sr-name' }, r.name), r.folder ? el('span', { class: 'sr-folder' }, r.folder) : null)));
+    list.classList.add('open');
+  };
+  input.addEventListener('input', () => { sel = 0; draw(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, results.length - 1); draw(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
+    else if (e.key === 'Enter' && input.value.trim()) { const r = results[sel]; if (r) window.open(safeUrl(r.url), S.cfg.appearance.openInNewTab || r.web ? '_blank' : '_self', 'noopener'); input.value = ''; draw(); }
+    else if (e.key === 'Escape') { input.value = ''; draw(); input.blur(); }
+  });
+  input.addEventListener('blur', () => setTimeout(() => list.classList.remove('open'), 200));
+  input.addEventListener('focus', draw);
+  return el('div', { class: 'search' }, el('span', { class: 'search-ic' }, svg(ICONS.search)), input, list);
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !$('.modal-wrap')) {
+    const i = $('.search input'); if (i) { e.preventDefault(); i.focus(); }
+  }
+});
+
+// ------------------------------------------------------------------ hero / clock
+const REACTOR = `<svg class="reactor" viewBox="0 0 300 300" aria-hidden="true">
+  <defs><radialGradient id="rg" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="currentColor" stop-opacity=".22"/><stop offset="70%" stop-color="currentColor" stop-opacity=".04"/><stop offset="100%" stop-color="currentColor" stop-opacity="0"/></radialGradient></defs>
+  <circle cx="150" cy="150" r="148" fill="url(#rg)"/>
+  <g class="r r1"><circle cx="150" cy="150" r="140" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="2 6" opacity=".7"/></g>
+  <g class="r r2"><circle cx="150" cy="150" r="126" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="60 18 8 18" opacity=".55"/></g>
+  <g class="r r3"><circle cx="150" cy="150" r="112" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".35"/>
+    <path d="M150 34 l5 9 h-10z M150 266 l5 -9 h-10z M34 150 l9 5 v-10z M266 150 l-9 5 v-10z" fill="currentColor" opacity=".8"/></g>
+  <g class="r r4"><circle cx="150" cy="150" r="100" fill="none" stroke="currentColor" stroke-width="8" stroke-dasharray="4 10" opacity=".25"/></g>
+  <g class="r r5"><circle cx="150" cy="150" r="88" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="120 40" opacity=".6"/></g>
+</svg>`;
+const CAT = `<svg class="hero-cat" viewBox="0 0 140 84" aria-hidden="true">
+  <path d="M112 70 C132 64 136 44 126 34" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" class="tail"/>
+  <path d="M28 84 C28 52 40 34 70 34 C100 34 112 52 112 84 Z" fill="currentColor"/>
+  <path d="M36 52 L32 14 L62 36 Z M104 52 L108 14 L78 36 Z" fill="currentColor"/>
+  <path d="M41 44 L38 24 L54 36 Z M99 44 L102 24 L86 36 Z" fill="#f9b8cb"/>
+  <g class="eyes" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M50 58 q7 -7 14 0"/><path d="M76 58 q7 -7 14 0"/></g>
+  <path d="M66 64 h8 l-4 4.5z" fill="#f9b8cb"/>
+  <g stroke="#fff" stroke-width="1.4" stroke-linecap="round" opacity=".85"><path d="M48 66 l-16 -2 M48 70 l-15 3 M92 66 l16 -2 M92 70 l15 3"/></g>
+  <ellipse cx="54" cy="82" rx="11" ry="6" fill="currentColor" stroke="#fff" stroke-width="1.5"/><ellipse cx="86" cy="82" rx="11" ry="6" fill="currentColor" stroke="#fff" stroke-width="1.5"/>
+</svg>`;
+
+function hero() {
+  return el('section', { class: 'hero' },
+    el('div', { class: 'hero-art' }, svg(REACTOR), svg(CAT)),
+    el('div', { class: 'clock' },
+      el('div', { class: 'time' }, el('span', { class: 'hm' }), el('span', { class: 'sec' }), el('span', { class: 'ampm' })),
+      el('div', { class: 'date' })),
+    S.cfg.appearance.greeting ? el('div', { class: 'greeting' }) : null);
+}
+function tickClock() {
+  const a = S.cfg.appearance, now = new Date();
+  const h24 = now.getHours();
+  const hm = $('.clock .hm');
+  if (!hm) return;
+  const h = a.clock24 ? String(h24).padStart(2, '0') : String(h24 % 12 || 12);
+  hm.textContent = `${h}:${String(now.getMinutes()).padStart(2, '0')}`;
+  $('.clock .sec').textContent = a.showSeconds ? `:${String(now.getSeconds()).padStart(2, '0')}` : '';
+  $('.clock .ampm').textContent = a.clock24 ? '' : h24 < 12 ? 'AM' : 'PM';
+  $('.clock .date').textContent = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  const g = $('.greeting');
+  if (g) {
+    const part = h24 < 5 ? 'Good evening' : h24 < 12 ? 'Good morning' : h24 < 17 ? 'Good afternoon' : 'Good evening';
+    const name = a.greetingName ? `, ${a.greetingName}` : '';
+    g.textContent = `${part}${name}.`;
+  }
+}
+
+// ------------------------------------------------------------------ panels
+function panel(key, title, body) {
+  return el('section', { class: `panel widget widget-${key}`, id: `w-${key}` },
+    el('header', { class: 'panel-h' }, el('span', { class: 'panel-t' }, title), el('span', { class: 'panel-x' })),
+    el('div', { class: 'panel-b' }, body));
+}
+const loadingNode = () => el('div', { class: 'muted small pad' }, 'Loading…');
+
+// ---- weather
+function weatherBody() { return el('div', { class: 'wx-body' }, loadingNode()); }
+async function loadWeather() {
+  const w = S.cfg.widgets.weather;
+  if (!w.enabled) return;
+  if (w.lat == null || w.lon == null) { S.weather = { needsSetup: true }; return renderWeather(); }
+  try { S.weather = await api('GET', `/api/weather?lat=${w.lat}&lon=${w.lon}&units=${w.units}`); } catch (e) { S.weather = { error: e.message }; }
+  renderWeather();
+}
+function renderWeather() {
+  const box = $('#w-weather .wx-body');
+  if (!box) return;
+  const d = S.weather, w = S.cfg.widgets.weather;
+  $('#w-weather .panel-x').textContent = w.name ? w.name.split(',')[0] : '';
+  if (!d) return box.replaceChildren(loadingNode());
+  if (d.needsSetup) return box.replaceChildren(el('div', { class: 'muted small pad' }, 'Set your location in Settings → Widgets.'));
+  if (d.error) return box.replaceChildren(el('div', { class: 'muted small pad' }, `Weather unavailable: ${d.error}`));
+  const u = d.units === 'metric' ? { t: '°C', s: 'km/h' } : { t: '°F', s: 'mph' };
+  const c = d.current, info = weatherInfo(c.code, c.isDay);
+  const day = (iso) => new Date(iso + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' });
+  const hrs = d.hourly.filter((h) => new Date(h.time) >= new Date(Date.now() - 3600e3)).filter((_, i) => i % 3 === 0).slice(0, 6);
+  box.replaceChildren(
+    el('div', { class: 'wx-now' },
+      el('div', { class: 'wx-icon' }, svg(info.svg)),
+      el('div', { class: 'wx-temp' }, `${Math.round(c.temp)}°`),
+      el('div', { class: 'wx-meta' },
+        el('div', { class: 'wx-label' }, info.label),
+        el('div', { class: 'muted small' }, `Feels ${Math.round(c.feels)}° · ${c.humidity}% hum`),
+        el('div', { class: 'muted small' }, `Wind ${Math.round(c.wind)} ${u.s} · H ${Math.round(d.daily[0].max)}° L ${Math.round(d.daily[0].min)}°`))),
+    el('div', { class: 'wx-hours' }, hrs.map((h) => el('div', { class: 'wx-h' },
+      el('span', { class: 'muted small' }, new Date(h.time).toLocaleTimeString(undefined, { hour: 'numeric' })),
+      svg(weatherInfo(h.code, h.isDay).svg), el('span', {}, `${Math.round(h.temp)}°`),
+      h.pop >= 20 ? el('span', { class: 'pop' }, `${h.pop}%`) : el('span', { class: 'pop' }, ' ')))),
+    el('div', { class: 'wx-days' }, d.daily.slice(1, 6).map((x) => el('div', { class: 'wx-d' },
+      el('span', { class: 'wx-dn' }, day(x.date)), svg(weatherInfo(x.code, true).svg),
+      el('span', { class: 'wx-hl' }, el('b', {}, `${Math.round(x.max)}°`), ` ${Math.round(x.min)}°`),
+      x.pop >= 20 ? el('span', { class: 'pop' }, `${x.pop}%`) : el('span', { class: 'pop' }, ' ')))));
+}
+
+// ---- system stats
+function statsBody() { return el('div', { class: 'stats-body' }, loadingNode()); }
+async function loadStats() {
+  const w = S.cfg.widgets.stats;
+  if (!w.enabled || !(w.public || S.me.canEdit)) return;
+  try { S.stats = await api('GET', `/api/u/${slug}/stats`); } catch (e) { S.stats = { error: e.message }; }
+  renderStats();
+}
+function ring(pct, label, value) {
+  const r = 34, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, pct || 0));
+  const level = p > 90 ? 'crit' : p > 75 ? 'warn' : 'ok';
+  return el('div', { class: `gauge ${level}` },
+    svg(`<svg viewBox="0 0 80 80"><circle class="g-bg" cx="40" cy="40" r="${r}"/><circle class="g-fg" cx="40" cy="40" r="${r}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - p / 100)).toFixed(1)}" transform="rotate(-90 40 40)"/></svg>`),
+    el('div', { class: 'g-val' }, value), el('div', { class: 'g-lbl' }, label));
+}
+function bar(label, pct, text) {
+  const p = Math.max(0, Math.min(100, pct || 0));
+  return el('div', { class: `bar-row ${p > 90 ? 'crit' : p > 75 ? 'warn' : 'ok'}` },
+    el('div', { class: 'bar-top' }, el('span', {}, label), el('span', { class: 'muted' }, text)),
+    el('div', { class: 'bar' }, el('i', { style: { width: `${p}%` } })));
+}
+function renderStats() {
+  const box = $('#w-stats .stats-body');
+  if (!box) return;
+  const s = S.stats;
+  if (!s) return box.replaceChildren(loadingNode());
+  if (s.error) return box.replaceChildren(el('div', { class: 'muted small pad' }, `Stats unavailable: ${s.error}`));
+  $('#w-stats .panel-x').textContent = s.hostname || '';
+  const memPct = s.memory.total ? (s.memory.used / s.memory.total) * 100 : 0;
+  box.replaceChildren(
+    el('div', { class: 'gauges' },
+      ring(s.cpu, 'CPU', `${Math.round(s.cpu)}%`),
+      ring(memPct, 'RAM', `${Math.round(memPct)}%`),
+      s.temp != null ? ring(s.temp, 'TEMP', `${Math.round(s.temp)}°`) : ring((s.load[0] / s.cores) * 100, 'LOAD', s.load[0].toFixed(2))),
+    el('div', { class: 'stat-lines' },
+      el('div', {}, el('span', { class: 'muted' }, 'Memory'), el('span', {}, `${fmtBytes(s.memory.used)} / ${fmtBytes(s.memory.total)}`)),
+      el('div', {}, el('span', { class: 'muted' }, 'Network'), el('span', {}, `↓ ${fmtBytes(s.net.rx)}/s  ↑ ${fmtBytes(s.net.tx)}/s`)),
+      el('div', {}, el('span', { class: 'muted' }, 'Load'), el('span', {}, s.load.map((x) => x.toFixed(2)).join('  '))),
+      el('div', {}, el('span', { class: 'muted' }, 'Uptime'), el('span', {}, fmtUptime(s.uptime)))),
+    ...s.disks.map((d) => bar(d.label, (d.used / d.total) * 100, `${fmtBytes(d.used, 0)} / ${fmtBytes(d.total, 0)}`)));
+}
+
+// ---- calendar
+function calendarBody() { return el('div', { class: 'cal-body' }, loadingNode()); }
+async function loadCalendar() {
+  const w = S.cfg.widgets.calendar;
+  if (!w.enabled) return;
+  if (!w.feeds.length) { S.calendar = { events: [], errors: [] }; return renderCalendar(); }
+  try { S.calendar = await api('GET', `/api/u/${slug}/calendar`); } catch (e) { S.calendar = { events: [], errors: [{ feed: 'Calendar', error: e.message }] }; }
+  renderCalendar();
+}
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function eventDays(ev) {
+  // Local calendar days an event touches
+  const days = [];
+  const start = ev.allDay ? new Date(ev.start + 'T00:00') : new Date(ev.start);
+  let end = ev.allDay ? new Date(ev.end + 'T00:00') : new Date(ev.end);
+  if (ev.allDay) end = new Date(end.getTime() - 1);
+  if (end < start) end = start;
+  for (let d = new Date(start.getFullYear(), start.getMonth(), start.getDate()); d <= end && days.length < 60; d.setDate(d.getDate() + 1)) days.push(ymd(d));
+  return days;
+}
+function renderCalendar() {
+  const box = $('#w-calendar .cal-body');
+  if (!box) return;
+  const data = S.calendar || { events: [], errors: [] };
+  const today = new Date();
+  const view = new Date(today.getFullYear(), today.getMonth() + S.cal.offset, 1);
+  const byDay = new Map();
+  for (const ev of data.events) for (const d of eventDays(ev)) { if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(ev); }
+  const first = (view.getDay() + 7) % 7;
+  const cells = [];
+  const startDate = new Date(view); startDate.setDate(1 - first);
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(startDate); d.setDate(startDate.getDate() + i);
+    const key = ymd(d), evs = byDay.get(key) || [];
+    if (i >= 35 && d.getMonth() !== view.getMonth()) break;
+    cells.push(el('button', {
+      class: `cal-d${d.getMonth() !== view.getMonth() ? ' other' : ''}${key === ymd(today) ? ' today' : ''}${key === S.cal.day ? ' sel' : ''}${evs.length ? ' has' : ''}`,
+      onclick: () => { S.cal.day = S.cal.day === key ? null : key; renderCalendar(); },
+    }, el('span', {}, d.getDate()), evs.length ? el('i', { class: 'cal-dots' }, evs.slice(0, 3).map((e) => el('b', { style: e.color ? { background: e.color } : null }))) : null));
+  }
+  const dow = [...Array(7)].map((_, i) => new Date(2024, 0, 7 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
+  // agenda
+  let agenda;
+  if (S.cal.day) {
+    agenda = [[S.cal.day, byDay.get(S.cal.day) || []]];
+  } else {
+    const limit = new Date(); limit.setDate(limit.getDate() + (S.cfg.widgets.calendar.days || 14));
+    const groups = new Map();
+    for (const ev of data.events) {
+      const evEnd = ev.allDay ? new Date(ev.end + 'T00:00') : new Date(ev.end);
+      const evStart = ev.allDay ? new Date(ev.start + 'T00:00') : new Date(ev.start);
+      if (evEnd <= new Date() && !(ev.allDay && ev.start === ymd(today)) || evStart > limit) continue;
+      const k = evStart < today ? ymd(today) : (ev.allDay ? ev.start : ymd(evStart));
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(ev);
+    }
+    agenda = [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).slice(0, 8);
+  }
+  const dayLabel = (k) => {
+    const d = new Date(k + 'T12:00'), t = new Date(); t.setHours(12, 0, 0, 0);
+    const diff = Math.round((d - t) / 86400000);
+    return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  };
+  const time = (ev) => ev.allDay ? 'All day' : new Date(ev.start).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: !S.cfg.appearance.clock24 });
+  box.replaceChildren(
+    el('div', { class: 'cal-head' },
+      el('button', { class: 'icon-btn tiny', onclick: () => { S.cal.offset--; renderCalendar(); } }, svg(ICONS.chevL)),
+      el('button', { class: 'cal-title', onclick: () => { S.cal.offset = 0; S.cal.day = null; renderCalendar(); } }, view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })),
+      el('button', { class: 'icon-btn tiny', onclick: () => { S.cal.offset++; renderCalendar(); } }, svg(ICONS.chevR))),
+    el('div', { class: 'cal-grid' }, dow.map((x) => el('span', { class: 'cal-dow' }, x)), cells),
+    el('div', { class: 'agenda' },
+      !S.cfg.widgets.calendar.feeds.length ? el('div', { class: 'muted small' }, 'Add calendar feeds (iCal / .ics links) in Settings → Widgets.') : null,
+      agenda.length ? agenda.map(([k, evs]) => el('div', { class: 'ag-day' },
+        el('div', { class: 'ag-date' }, dayLabel(k)),
+        evs.length ? evs.map((ev) => el('div', { class: 'ag-ev', title: [ev.title, ev.location, ev.calendar].filter(Boolean).join('\n') },
+          el('i', { class: 'ag-c', style: ev.color ? { background: ev.color } : null }),
+          el('span', { class: 'ag-t' }, time(ev)), el('span', { class: 'ag-n' }, ev.title))) : el('div', { class: 'muted small' }, 'Nothing scheduled')))
+        : (S.cfg.widgets.calendar.feeds.length && S.calendar ? el('div', { class: 'muted small' }, 'Nothing coming up.') : null),
+      (data.errors || []).map((e) => el('div', { class: 'err small' }, `${e.feed}: ${e.error}`))));
+}
+
+// ---- docker
+function dockerBody() { return el('div', { class: 'docker-body' }, loadingNode()); }
+async function loadDocker() {
+  const w = S.cfg.widgets.docker;
+  if (!w.enabled || !(w.public || S.me.canEdit)) return;
+  try { S.docker = await api('GET', `/api/u/${slug}/docker`); } catch (e) { S.docker = { error: e.message }; }
+  renderDocker();
+}
+function renderDocker() {
+  const box = $('#w-docker .docker-body');
+  if (!box) return;
+  const d = S.docker;
+  if (!d) return box.replaceChildren(loadingNode());
+  if (d.error || !d.available) return box.replaceChildren(el('div', { class: 'muted small pad' }, d.error || 'Docker socket not mounted.'));
+  const list = d.containers.filter((c) => !(S.cfg.widgets.docker.hideStopped && c.state !== 'running'));
+  const running = d.containers.filter((c) => c.state === 'running').length;
+  $('#w-docker .panel-x').textContent = `${running}/${d.containers.length} up`;
+  box.replaceChildren(el('div', { class: 'dk-list' }, list.map((c) => el(c.url ? 'a' : 'div', {
+    class: `dk ${c.state} ${c.health}`, href: c.url ? safeUrl(c.url) : null, target: c.url ? '_blank' : null, rel: 'noopener', title: `${c.name}\n${c.status}`,
+  }, el('i', { class: 'dk-dot' }), el('span', { class: 'dk-n' }, c.title || c.name), el('span', { class: 'dk-s muted' }, c.status.replace(/\s*\(.*\)/, ''))))));
+}
+
+// ---- status bar
+function statusbar() {
+  return el('footer', { class: 'statusbar' }, el('span', { class: 'sb-status' }), el('span', { class: 'sb-right muted' }, `v${S.info.version}`));
+}
+
+// ------------------------------------------------------------------ apps
+export function iconNode(item, cls = '') {
+  const letter = () => el('span', { class: 'letter' }, (item.name || '?').replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2).replace(/^(.)(.?)/, (m, a, b) => a.toUpperCase() + b.toLowerCase()) || '?');
+  if (!item.icon) return letter();
+  const img = el('img', { src: iconSrc(item.icon), alt: '', loading: 'lazy', draggable: 'false', class: cls });
+  img.onerror = () => img.replaceWith(letter());
+  return img;
+}
+
+function find(id) {
+  const top = S.cfg.items;
+  for (let i = 0; i < top.length; i++) {
+    if (top[i].id === id) return { item: top[i], arr: top, index: i, folder: null };
+    if (top[i].type === 'folder') {
+      const f = top[i];
+      const j = (f.items || []).findIndex((x) => x.id === id);
+      if (j >= 0) return { item: f.items[j], arr: f.items, index: j, folder: f };
+    }
+  }
+  return null;
+}
+function removeById(id) {
+  const f = find(id);
+  if (!f) return null;
+  f.arr.splice(f.index, 1);
+  return f.item;
+}
+
+function tile(item, ctx = 'top') {
+  const isFolder = item.type === 'folder';
+  const openNew = item.newTab ?? S.cfg.appearance.openInNewTab;
+  const t = el(isFolder ? 'button' : 'a', {
+    class: `tile${isFolder ? ' folder' : ''}`, 'data-id': item.id, title: item.description ? `${item.name}\n${item.description}` : item.name,
+    href: isFolder ? null : safeUrl(item.url), target: !isFolder && openNew ? '_blank' : null, rel: isFolder ? null : 'noopener noreferrer',
+  });
+  const ic = el('div', { class: 'tile-icon' });
+  if (item.color) ic.style.setProperty('--tile-color', item.color);
+  if (isFolder) {
+    ic.append(el('div', { class: 'mini-grid' }, (item.items || []).slice(0, 9).map((a) => el('div', { class: 'mini', style: a.color ? { '--tile-color': a.color } : null }, iconNode(a)))));
+  } else ic.append(iconNode(item));
+  t.append(ic, el('span', { class: 'dot', 'data-dot': item.id }),
+    el('div', { class: 'tile-text' }, el('div', { class: 'tile-label' }, item.name), item.description ? el('div', { class: 'tile-desc' }, item.description) : null,
+      isFolder ? el('div', { class: 'tile-desc' }, `${(item.items || []).length} apps`) : null));
+  if (S.editing) {
+    t.append(el('span', { class: 'tile-del', title: 'Delete', onclick: async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (await confirmBox(`Delete “${item.name}”${isFolder ? ' and the apps inside it' : ''}?`)) { removeById(item.id); save(); renderApps(); refreshFolder(); }
+    } }, '×'));
+    t.style.setProperty('--jiggle-delay', `${-Math.random()}s`);
+  }
+  t.addEventListener('click', (e) => {
+    if (S.editing) { e.preventDefault(); isFolder ? openFolder(item.id) : editApp(item.id); }
+    else if (isFolder) { e.preventDefault(); openFolder(item.id); }
+  });
+  longPress(t);
+  if (S.editing) dnd(t, item, ctx);
+  return t;
+}
+
+// Long press on a tile enters edit mode (like a phone)
+function longPress(t) {
+  if (!S.me.canEdit || S.editing) return;
+  let timer;
+  const cancel = () => clearTimeout(timer);
+  t.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    timer = setTimeout(() => { t.addEventListener('click', (ev) => ev.preventDefault(), { once: true }); toggleEdit(); }, 650);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel', 'pointermove'].forEach((ev) => t.addEventListener(ev, (e) => { if (ev !== 'pointermove' || Math.abs(e.movementX) + Math.abs(e.movementY) > 6) cancel(); }));
+}
+
+export function renderApps() {
+  const grid = $('#apps');
+  if (!grid) return;
+  const items = S.cfg.items;
+  grid.replaceChildren(...items.map((it) => tile(it)));
+  if (S.editing) {
+    grid.append(el('button', { class: 'tile add-tile', onclick: () => editApp(null) }, el('div', { class: 'tile-icon' }, svg(ICONS.plus)), el('div', { class: 'tile-text' }, el('div', { class: 'tile-label' }, 'Add app'))));
+    grid.ondragover = (e) => { if (S.drag) e.preventDefault(); };
+    grid.ondrop = (e) => {
+      if (!S.drag || e.target.closest('.tile:not(.add-tile)')) return;
+      e.preventDefault();
+      const it = removeById(S.drag.id);
+      if (it) { S.cfg.items.push(it); save(); renderApps(); refreshFolder(); }
+    };
+  }
+  if (!items.length && !S.editing) {
+    grid.append(el('div', { class: 'empty panel' }, el('h3', {}, 'No apps yet'),
+      el('p', { class: 'muted' }, S.me.canEdit ? 'Click the pencil to add apps, or import your Heimdall export from Settings → Import.' : 'Log in to add apps.')));
+  }
+  applyStatus();
+}
+
+// Drag & drop: drop on the edge of a tile to reorder, on its center to make/join a folder.
+function dnd(t, item, ctx) {
+  t.draggable = true;
+  t.addEventListener('dragstart', (e) => {
+    S.drag = { id: item.id, ctx };
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', item.id);
+    setTimeout(() => t.classList.add('dragging'), 0);
+    $$('.folder-dropout').forEach((x) => x.classList.add('show'));
+  });
+  t.addEventListener('dragend', () => {
+    S.drag = null;
+    $$('.dragging,.drop-before,.drop-after,.drop-merge').forEach((x) => x.classList.remove('dragging', 'drop-before', 'drop-after', 'drop-merge'));
+    $$('.folder-dropout').forEach((x) => x.classList.remove('show', 'over'));
+  });
+  const zone = (e) => {
+    const r = t.getBoundingClientRect();
+    const rx = (e.clientX - r.left) / r.width;
+    const dragged = find(S.drag.id);
+    const canMerge = ctx === 'top' && dragged && dragged.item.type === 'app';
+    if (canMerge && rx > 0.25 && rx < 0.75) return 'merge';
+    return rx < 0.5 ? 'before' : 'after';
+  };
+  t.addEventListener('dragover', (e) => {
+    if (!S.drag || S.drag.id === item.id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const z = zone(e);
+    t.classList.toggle('drop-before', z === 'before');
+    t.classList.toggle('drop-after', z === 'after');
+    t.classList.toggle('drop-merge', z === 'merge');
+  });
+  t.addEventListener('dragleave', () => t.classList.remove('drop-before', 'drop-after', 'drop-merge'));
+  t.addEventListener('drop', (e) => {
+    if (!S.drag || S.drag.id === item.id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const z = zone(e);
+    const moved = removeById(S.drag.id);
+    if (!moved) return;
+    const target = find(item.id);
+    if (z === 'merge') {
+      if (target.item.type === 'folder') target.item.items.push(moved);
+      else target.arr[target.index] = { id: newId(), type: 'folder', name: 'New Folder', items: [target.item, moved] };
+      toast(target.item.type === 'folder' ? `Moved into ${target.item.name}` : 'Folder created — click it to rename', 'ok');
+    } else {
+      const arr = moved.type === 'folder' ? S.cfg.items : target.arr;
+      const idx = arr === target.arr ? target.index + (z === 'after' ? 1 : 0) : arr.length;
+      arr.splice(idx, 0, moved);
+    }
+    S.drag = null;
+    save(); renderApps(); refreshFolder();
+  });
+}
+
+// ------------------------------------------------------------------ folders
+let openFolderId = null, folderModal = null;
+function openFolder(id) {
+  openFolderId = id;
+  const f = find(id);
+  if (!f) return;
+  const title = S.editing
+    ? el('input', { class: 'folder-name-input', value: f.item.name, oninput: (e) => { f.item.name = e.target.value; save(); }, onchange: renderApps })
+    : f.item.name;
+  folderModal = modal({ title: '', className: 'folder-modal', body: el('div', {}, el('div', { class: 'folder-title' }, title), el('div', { class: 'apps-grid folder-grid' }),
+    S.editing ? el('div', { class: 'folder-dropout' }, 'Drop here to move out of the folder') : null),
+  onClose: () => { openFolderId = null; folderModal = null; renderApps(); } });
+  const drop = $('.folder-dropout', folderModal.root);
+  if (drop) {
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = (e) => {
+      e.preventDefault();
+      const it = removeById(S.drag.id);
+      const fi = S.cfg.items.findIndex((x) => x.id === id);
+      if (it) S.cfg.items.splice(fi + 1, 0, it);
+      save(); refreshFolder(); renderApps();
+    };
+  }
+  refreshFolder();
+}
+function refreshFolder() {
+  if (!folderModal) return;
+  const f = find(openFolderId);
+  if (!f) return folderModal.close();
+  const grid = $('.folder-grid', folderModal.root);
+  grid.replaceChildren(...f.item.items.map((a) => tile(a, f.item.id)));
+  if (S.editing) grid.append(el('button', { class: 'tile add-tile', onclick: () => editApp(null, f.item.id) }, el('div', { class: 'tile-icon' }, svg(ICONS.plus)), el('div', { class: 'tile-text' }, el('div', { class: 'tile-label' }, 'Add app'))));
+  applyStatus();
+}
+function addFolder() {
+  const f = { id: newId(), type: 'folder', name: 'New Folder', items: [] };
+  S.cfg.items.push(f);
+  save(); renderApps(); openFolder(f.id);
+}
+
+// ------------------------------------------------------------------ app editor
+async function loadDockerList() {
+  try { const d = await api('GET', '/api/docker/containers'); S.dockerAll = d.available ? d.containers : []; } catch { S.dockerAll = []; }
+}
+export async function editApp(id, intoFolder = null) {
+  const existing = id ? find(id) : null;
+  const a = existing ? { ...existing.item } : { id: newId(), type: 'app', name: '', url: '', icon: '', color: '', description: '', container: '', ping: true };
+  const cur = existing && existing.folder ? existing.folder.id : intoFolder || '';
+  if (!S.dockerAll) await loadDockerList();
+
+  const preview = el('div', { class: 'icon-preview tile-icon' });
+  const drawPreview = () => {
+    preview.replaceChildren(iconNode({ ...a }));
+    a.color ? preview.style.setProperty('--tile-color', a.color) : preview.style.removeProperty('--tile-color');
+  };
+  const nameI = el('input', { value: a.name, placeholder: 'Plex', oninput: (e) => (a.name = e.target.value) });
+  const urlI = el('input', { value: a.url, placeholder: 'http://192.168.1.12:32400', oninput: (e) => (a.url = e.target.value.trim()) });
+  const iconI = el('input', { value: a.icon, placeholder: 'di:plex  or  https://…/icon.png', oninput: debounce((e) => { a.icon = e.target.value.trim(); drawPreview(); }, 300) });
+  const setIcon = (v) => { a.icon = v; iconI.value = v; drawPreview(); };
+  const busy = async (btn, fn) => { btn.disabled = true; try { await fn(); } catch (e) { toast(e.message, 'error'); } btn.disabled = false; };
+  const colorI = el('input', { type: 'color', value: a.color || '#222222', oninput: (e) => { a.color = e.target.value; drawPreview(); } });
+  const folders = S.cfg.items.filter((x) => x.type === 'folder');
+  let folderSel = cur;
+  const containers = S.dockerAll || [];
+
+  const body = el('div', { class: 'form' },
+    el('div', { class: 'icon-row' }, preview, el('div', { class: 'grow' },
+      field('Name', nameI),
+      field('URL', urlI))),
+    field('Icon', iconI, 'Use di:name for dashboard-icons (e.g. di:sonarr), a URL, or upload your own.'),
+    el('div', { class: 'btn-row' },
+      el('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
+        const [f] = await pickFile('image/*'); if (!f) return;
+        const r = await api('POST', `/api/u/${slug}/upload?kind=icon&name=${encodeURIComponent(f.name)}`, f, { raw: true, headers: { 'Content-Type': f.type || 'application/octet-stream' } });
+        setIcon(r.url);
+      }) }, svg(ICONS.upload), 'Upload'),
+      el('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
+        const r = await api('GET', `/api/icons/guess?name=${encodeURIComponent(a.name)}&url=${encodeURIComponent(a.url)}`);
+        r.icon ? setIcon(r.icon) : toast('No matching icon in dashboard-icons — try the site icon.', 'warn');
+      }) }, 'Find icon'),
+      el('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
+        const r = await api('GET', `/api/icons/favicon?url=${encodeURIComponent(safeUrl(a.url))}`); setIcon(r.url);
+      }) }, 'Use site icon'),
+      el('button', { class: 'btn small', title: 'Download the icon into the dashboard so it works offline', onclick: (e) => busy(e.currentTarget, async () => {
+        if (!a.icon || a.icon.startsWith('/')) return toast('Icon is already stored locally', 'info');
+        const r = await api('POST', '/api/icons/cache', { url: a.icon }); setIcon(r.url); toast('Icon saved locally', 'ok');
+      }) }, 'Save locally')),
+    el('div', { class: 'grid2' },
+      field('Tile color', el('div', { class: 'inline' }, colorI, el('button', { class: 'btn small', onclick: () => { a.color = ''; drawPreview(); } }, 'None'))),
+      field('Folder', select([['', '— None (main grid) —'], ...folders.map((f) => [f.id, f.name])], cur, (v) => (folderSel = v)))),
+    field('Description', el('input', { value: a.description || '', placeholder: 'Optional subtitle / tooltip', oninput: (e) => (a.description = e.target.value) })),
+    containers.length ? field('Linked Docker container', select([['', '— None —'], ...containers.map((c) => [c.name, `${c.name}  (${c.state})`])], a.container || '', (v) => {
+      a.container = v;
+      const c = containers.find((x) => x.name === v);
+      if (c) {
+        if (!a.name) { a.name = c.title; nameI.value = c.title; }
+        if (!a.url && c.url) { a.url = c.url; urlI.value = c.url; }
+        if (!a.icon && c.icon) setIcon(c.icon);
+      }
+    }), 'Shows the container state on the tile.') : null,
+    el('div', { class: 'grid2' },
+      toggle('Online status check', a.ping !== false, (v) => (a.ping = v)),
+      field('Open in', select([['', 'Default'], ['new', 'New tab'], ['same', 'Same tab']], a.newTab === true ? 'new' : a.newTab === false ? 'same' : '', (v) => { if (v === '') delete a.newTab; else a.newTab = v === 'new'; }))));
+  drawPreview();
+
+  const commit = () => {
+    if (!a.name.trim()) return toast('Give it a name', 'warn');
+    if (existing) removeById(a.id);
+    if (!existing && !a.icon) autoIcon(a);
+    if (folderSel) {
+      const f = find(folderSel);
+      if (f && existing && existing.folder && existing.folder.id === folderSel) f.item.items.splice(existing.index, 0, a);
+      else if (f) f.item.items.push(a);
+    } else if (existing && !existing.folder) S.cfg.items.splice(existing.index, 0, a);
+    else S.cfg.items.push(a);
+    save(); renderApps(); refreshFolder(); m.close();
+  };
+  const m = modal({
+    title: existing ? `Edit ${a.name}` : 'Add app', body,
+    actions: [
+      existing ? el('button', { class: 'btn danger left', onclick: async () => { if (await confirmBox(`Delete “${a.name}”?`)) { removeById(a.id); save(); renderApps(); refreshFolder(); m.close(); } } }, 'Delete') : null,
+      el('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
+      el('button', { class: 'btn primary', onclick: commit }, existing ? 'Save' : 'Add'),
+    ],
+  });
+  body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') commit(); });
+}
+// Fill in an icon in the background for new apps without one
+async function autoIcon(a) {
+  try {
+    const r = await api('GET', `/api/icons/guess?name=${encodeURIComponent(a.name)}&url=${encodeURIComponent(a.url)}`);
+    if (r.icon && !a.icon) { a.icon = r.icon; save(); renderApps(); refreshFolder(); }
+  } catch {}
+}
+
+// ------------------------------------------------------------------ status dots
+async function loadStatus() {
+  try { S.status = await api('GET', `/api/u/${slug}/status`); } catch { return; }
+  applyStatus();
+}
+function applyStatus() {
+  const st = S.status || {};
+  let up = 0, total = 0, down = [];
+  for (const a of allApps()) {
+    const s = st[a.id];
+    if (!s) continue;
+    let state = '';
+    if (s.container) state = s.container.state === 'running' ? (s.container.health === 'unhealthy' ? 'warn' : 'up') : 'down';
+    if ('up' in s) state = !s.up ? 'down' : state === 'down' ? 'down' : state || 'up';
+    if (!state) continue;
+    total++;
+    if (state === 'up') up++; else down.push(a.name);
+    $$(`[data-dot="${CSS.escape(a.id)}"]`).forEach((d) => {
+      d.dataset.state = state;
+      d.title = [s.code ? `HTTP ${s.code}` : s.error || '', s.ms != null ? `${s.ms} ms` : '', s.container ? `container: ${s.container.state}` : ''].filter(Boolean).join(' · ');
+    });
+  }
+  // Folder dot: warn if anything inside is down
+  for (const f of S.cfg.items.filter((x) => x.type === 'folder')) {
+    const anyDown = (f.items || []).some((a) => down.includes(a.name));
+    $$(`[data-dot="${CSS.escape(f.id)}"]`).forEach((d) => (d.dataset.state = anyDown ? 'down' : ''));
+  }
+  const sb = $('.sb-status');
+  if (sb) {
+    const jarvis = S.cfg.theme === 'jarvis';
+    if (!total) sb.textContent = jarvis ? 'SYSTEMS ONLINE' : '';
+    else if (!down.length) sb.textContent = jarvis ? `ALL SYSTEMS NOMINAL · ${up}/${total} SERVICES ONLINE` : `All ${total} services online`;
+    else sb.textContent = jarvis ? `WARNING · ${down.length} SERVICE${down.length > 1 ? 'S' : ''} OFFLINE: ${down.join(', ').toUpperCase()}` : `${up}/${total} online — offline: ${down.join(', ')}`;
+    sb.dataset.state = down.length ? 'down' : 'ok';
+  }
+}
+
+// ------------------------------------------------------------------ timers / boot animation
+function startTimers() {
+  S.timers.forEach(clearInterval);
+  const every = (ms, fn) => { fn(); S.timers.push(setInterval(() => { if (!document.hidden) fn(); }, ms)); };
+  S.timers.push(setInterval(tickClock, 1000));
+  every(15 * 60e3, loadWeather);
+  every(10 * 60e3, loadCalendar);
+  every(5e3, loadStats);
+  every(15e3, loadDocker);
+  every(60e3, loadStatus);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadStatus(); loadStats(); } });
+}
+export function reloadWidgets() { loadWeather(); loadCalendar(); loadStats(); loadDocker(); loadStatus(); }
+
+function bootSequence() {
+  if (S.cfg.theme !== 'jarvis' || sessionStorage.getItem('booted-' + slug)) return;
+  sessionStorage.setItem('booted-' + slug, '1');
+  const lines = ['INITIALIZING J.A.R.V.I.S. INTERFACE', 'ESTABLISHING SECURE LINK…', 'LOADING SUBSYSTEMS', `${allApps().length} MODULES ONLINE`, 'WELCOME BACK'];
+  const box = el('div', { class: 'boot' }, el('div', { class: 'boot-ring' }), el('div', { class: 'boot-lines' }));
+  document.body.append(box);
+  lines.forEach((l, i) => setTimeout(() => $('.boot-lines', box).append(el('div', {}, '> ' + l)), 150 + i * 230));
+  setTimeout(() => box.classList.add('done'), 1500);
+  setTimeout(() => box.remove(), 2200);
+}
+
+boot();

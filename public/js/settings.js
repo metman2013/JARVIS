@@ -1,0 +1,357 @@
+import { $, $$, el, svg, api, iconSrc, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS } from './common.js';
+import { S, save, render, renderApps, reloadWidgets, iconNode, loginModal } from './dash.js';
+
+const THEME_INFO = {
+  jarvis: ['J.A.R.V.I.S.', 'Tron / Iron Man holographic command center', ['#020a12', '#00e5ff', '#ff9f1c']],
+  floral: ['Blossom', 'Soft florals, pastels & cats', ['#fde2e4', '#e07a9b', '#b392f0']],
+  midnight: ['Midnight', 'Clean dark glass', ['#0b0f17', '#5aa9ff', '#a77bff']],
+  daylight: ['Daylight', 'Bright and minimal', ['#eef2f7', '#2563eb', '#0ea5e9']],
+};
+const TABS = [['look', 'Look'], ['widgets', 'Widgets'], ['apps', 'Apps & Docker'], ['import', 'Import / Backup'], ['account', 'Security'], ['pages', 'Pages']];
+let drawer = null, tab = 'look';
+
+export function openSettings(which) {
+  if (which) tab = which;
+  if (drawer) { drawTab(); return; }
+  const close = () => { drawer.wrap.classList.remove('open'); setTimeout(() => drawer && drawer.wrap.remove(), 250); drawer = null; document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape' && !$('.modal-wrap')) close(); };
+  const nav = el('nav', { class: 'tabs' });
+  const body = el('div', { class: 'drawer-b' });
+  const aside = el('aside', { class: 'drawer panel' },
+    el('header', { class: 'modal-h' }, el('h2', {}, 'Settings'), el('button', { class: 'icon-btn', onclick: close }, svg(ICONS.x))), nav, body);
+  const wrap = el('div', { class: 'drawer-wrap', onmousedown: (e) => { if (e.target === wrap) close(); } }, aside);
+  document.body.append(wrap);
+  document.addEventListener('keydown', onKey);
+  requestAnimationFrame(() => wrap.classList.add('open'));
+  drawer = { wrap, nav, body, close };
+  drawTab();
+}
+
+function drawTab() {
+  drawer.nav.replaceChildren(...TABS.map(([k, l]) => el('button', { class: `tab${k === tab ? ' active' : ''}`, onclick: () => { tab = k; drawTab(); } }, l)));
+  const fn = { look, widgets, apps, import: importTab, account, pages }[tab];
+  drawer.body.replaceChildren(fn());
+  drawer.body.scrollTop = 0;
+}
+
+const section = (title, ...kids) => el('section', { class: 'set-sec' }, el('h3', {}, title), ...kids);
+const change = (fn, rerender = true) => (v) => { fn(v); save(); if (rerender) render(); };
+
+// ------------------------------------------------------------------ Look
+function look() {
+  const a = S.cfg.appearance;
+  const themes = S.info.themes;
+  const bgList = el('div', { class: 'bg-gallery' });
+  const drawBgs = async () => {
+    let uploaded = [];
+    try { uploaded = (await api('GET', `/api/u/${S.slug}/uploads`)).backgrounds; } catch {}
+    const all = [...new Set([...a.backgrounds, ...uploaded])];
+    bgList.replaceChildren(...all.map((url) => {
+      const on = a.backgrounds.includes(url);
+      return el('div', { class: `bg-thumb${on ? ' on' : ''}`, style: { backgroundImage: `url(${JSON.stringify(url)})` }, title: on ? 'In use — click to remove' : 'Click to use',
+        onclick: () => { a.backgrounds = on ? a.backgrounds.filter((x) => x !== url) : [...a.backgrounds, url]; save(); render(); drawBgs(); } },
+        on ? el('span', { class: 'bg-check' }, svg(ICONS.check)) : null,
+        url.startsWith('/uploads/') ? el('button', { class: 'bg-del', title: 'Delete file', onclick: async (e) => {
+          e.stopPropagation();
+          if (!(await confirmBox('Delete this picture?'))) return;
+          await api('DELETE', `/api/u/${S.slug}/uploads?url=${encodeURIComponent(url)}`);
+          a.backgrounds = a.backgrounds.filter((x) => x !== url); save(); render(); drawBgs();
+        } }, '×') : null);
+    }), el('button', { class: 'bg-thumb add', onclick: uploadBg }, svg(ICONS.upload), el('span', {}, 'Upload')));
+  };
+  const uploadBg = async () => {
+    const files = await pickFile('image/*', true);
+    for (const f of files) {
+      toast(`Uploading ${f.name}…`);
+      try {
+        const r = await api('POST', `/api/u/${S.slug}/upload?kind=background&name=${encodeURIComponent(f.name)}`, f, { raw: true, headers: { 'Content-Type': f.type || 'application/octet-stream' } });
+        a.backgrounds.push(r.url);
+      } catch (e) { toast(e.message, 'error'); }
+    }
+    save(); render(); drawBgs();
+  };
+  drawBgs();
+  const urlIn = el('input', { placeholder: 'https://… image URL' });
+
+  return el('div', {},
+    section('Theme', el('div', { class: 'theme-cards' }, themes.map((t) => {
+      const [name, desc, sw] = THEME_INFO[t] || [t, 'Custom theme', ['#222', '#888', '#bbb']];
+      return el('button', { class: `theme-card${S.cfg.theme === t ? ' on' : ''}`, onclick: () => { S.cfg.theme = t; save(); render(); drawTab(); } },
+        el('div', { class: 'sw' }, sw.map((c) => el('i', { style: { background: c } }))), el('b', {}, name), el('small', {}, desc));
+    }))),
+    section('Header',
+      field('Title', el('input', { value: a.title, oninput: debounce((e) => change((v) => (a.title = v))(e.target.value), 300) })),
+      field('Subtitle', el('input', { value: a.subtitle, oninput: debounce((e) => change((v) => (a.subtitle = v))(e.target.value), 300) })),
+      toggle('Show greeting', a.greeting, change((v) => (a.greeting = v))),
+      field('Greeting name', el('input', { value: a.greetingName, placeholder: 'sir', oninput: debounce((e) => change((v) => (a.greetingName = v))(e.target.value), 300) }), '“Good evening, sir.”'),
+      el('div', { class: 'grid2' }, toggle('24-hour clock', a.clock24, change((v) => (a.clock24 = v))), toggle('Show seconds', a.showSeconds, change((v) => (a.showSeconds = v))))),
+    section('App icons',
+      field('Icon style', select([['phone', 'Phone (rounded squares)'], ['round', 'Round'], ['hex', 'Hexagon'], ['card', 'Cards (Heimdall-style)'], ['minimal', 'Minimal (no background)']], a.tileStyle, change((v) => (a.tileStyle = v)))),
+      field(`Icon size: ${a.iconSize}px`, el('input', { type: 'range', min: 40, max: 110, step: 2, value: a.iconSize, oninput: (e) => { a.iconSize = +e.target.value; e.target.previousSibling.textContent = `Icon size: ${a.iconSize}px`; document.documentElement.style.setProperty('--icon', `${a.iconSize}px`); }, onchange: () => save() })),
+      el('div', { class: 'grid2' }, toggle('Show names', a.showLabels !== false, change((v) => (a.showLabels = v))), toggle('Open apps in new tab', a.openInNewTab, change((v) => (a.openInNewTab = v))))),
+    section('Background pictures',
+      el('p', { class: 'muted small' }, 'Pick one or more. With several, they rotate (or a random one shows on each visit).'),
+      bgList,
+      el('div', { class: 'inline' }, urlIn, el('button', { class: 'btn small', onclick: () => { const u = urlIn.value.trim(); if (u) { a.backgrounds.push(u); urlIn.value = ''; save(); render(); drawBgs(); } } }, 'Add URL')),
+      field('Rotate every', select([[0, 'Random on each visit'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [1440, 'Daily']], a.bgRotateMinutes, change((v) => (a.bgRotateMinutes = +v)))),
+      field('Darken', el('input', { type: 'range', min: 0, max: 0.9, step: 0.05, value: a.bgDim, oninput: (e) => { a.bgDim = +e.target.value; document.documentElement.style.setProperty('--bg-dim', a.bgDim); }, onchange: () => save() })),
+      field('Blur', el('input', { type: 'range', min: 0, max: 20, step: 1, value: a.bgBlur, oninput: (e) => { a.bgBlur = +e.target.value; document.documentElement.style.setProperty('--bg-blur', `${a.bgBlur}px`); }, onchange: () => save() }))),
+    section('Custom CSS',
+      el('p', { class: 'muted small' }, 'Tweak anything live, e.g. :root { --accent: #ff4fd8 }'),
+      el('textarea', { class: 'code', rows: 6, spellcheck: 'false', value: a.customCss, oninput: debounce((e) => { a.customCss = e.target.value; $('#custom-css').textContent = a.customCss; save(); }, 400) })));
+}
+
+// ------------------------------------------------------------------ Widgets
+function widgets() {
+  const w = S.cfg.widgets;
+  const side = (o) => field('Column', select([['left', 'Left'], ['right', 'Right']], o.side, change((v) => (o.side = v))));
+  const reload = (fn) => (v) => { fn(v); save(); render(); reloadWidgets(); };
+
+  // weather location search
+  const results = el('div', { class: 'geo-results' });
+  const q = el('input', { placeholder: 'City or ZIP, e.g. Springfield, IL', value: w.weather.name || '' });
+  const doSearch = async () => {
+    results.replaceChildren(el('div', { class: 'muted small' }, 'Searching…'));
+    try {
+      const list = await api('GET', `/api/geocode?q=${encodeURIComponent(q.value)}`);
+      results.replaceChildren(...(list.length ? list.map((r) => el('button', { class: 'geo', onclick: () => { Object.assign(w.weather, { name: r.name, lat: r.lat, lon: r.lon }); q.value = r.name; results.replaceChildren(); save(); render(); reloadWidgets(); toast(`Weather set to ${r.name}`, 'ok'); } }, r.name, el('small', { class: 'muted' }, ` ${r.lat.toFixed(2)}, ${r.lon.toFixed(2)}`))) : [el('div', { class: 'muted small' }, 'No matches')]));
+    } catch (e) { results.replaceChildren(el('div', { class: 'err small' }, e.message)); }
+  };
+  q.addEventListener('keydown', (e) => e.key === 'Enter' && doSearch());
+  const geoBtn = el('button', { class: 'btn small', onclick: () => {
+    if (!navigator.geolocation) return toast('Location not available in this browser', 'warn');
+    navigator.geolocation.getCurrentPosition((p) => {
+      Object.assign(w.weather, { name: 'My location', lat: +p.coords.latitude.toFixed(4), lon: +p.coords.longitude.toFixed(4) });
+      save(); render(); reloadWidgets(); toast('Location set', 'ok');
+    }, (e) => toast(e.message, 'error'));
+  } }, 'Use my location');
+
+  // calendar feeds
+  const feeds = el('div', { class: 'feeds' });
+  const drawFeeds = () => feeds.replaceChildren(...w.calendar.feeds.map((f, i) => el('div', { class: 'feed' },
+    el('input', { type: 'color', value: f.color || '#00e5ff', onchange: (e) => { f.color = e.target.value; save(); reloadWidgets(); } }),
+    el('input', { class: 'feed-name', value: f.name, placeholder: 'Name', onchange: (e) => { f.name = e.target.value; save(); reloadWidgets(); } }),
+    el('input', { class: 'feed-url', value: f.url, placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics', onchange: (e) => { f.url = e.target.value.trim(); save(); reloadWidgets(); } }),
+    el('button', { class: 'icon-btn tiny', title: 'Remove', onclick: () => { w.calendar.feeds.splice(i, 1); save(); drawFeeds(); reloadWidgets(); } }, svg(ICONS.x)))));
+  drawFeeds();
+
+  return el('div', {},
+    section('Search bar',
+      toggle('Show search bar', w.search.enabled, change((v) => (w.search.enabled = v))),
+      field('Web search engine', select([['google', 'Google'], ['ddg', 'DuckDuckGo'], ['bing', 'Bing'], ['brave', 'Brave'], ['startpage', 'Startpage'], ['youtube', 'YouTube'], ['custom', 'Custom…']], w.search.engine, change((v) => (w.search.engine = v)))),
+      w.search.engine === 'custom' ? field('Custom search URL', el('input', { value: w.search.customUrl, placeholder: 'https://search.example.com/?q=%s', onchange: (e) => { w.search.customUrl = e.target.value; save(); } })) : null),
+    section('Weather',
+      toggle('Show weather', w.weather.enabled, reload((v) => (w.weather.enabled = v))),
+      el('div', { class: 'inline' }, q, el('button', { class: 'btn small', onclick: doSearch }, 'Search'), geoBtn),
+      results,
+      el('div', { class: 'grid2' },
+        field('Units', select([['imperial', '°F, mph'], ['metric', '°C, km/h']], w.weather.units, reload((v) => (w.weather.units = v)))),
+        side(w.weather))),
+    section('Calendar',
+      toggle('Show calendar', w.calendar.enabled, reload((v) => (w.calendar.enabled = v))),
+      el('p', { class: 'muted small' }, 'Add iCal (.ics) links. Google Calendar: Settings → your calendar → “Secret address in iCal format”. iCloud: share calendar → Public. Outlook: Publish calendar → ICS link.'),
+      feeds,
+      el('button', { class: 'btn small', onclick: () => { w.calendar.feeds.push({ name: '', url: '', color: ['#00e5ff', '#ff9f1c', '#e07a9b', '#7bd88f', '#b392f0'][w.calendar.feeds.length % 5] }); save(); drawFeeds(); } }, svg(ICONS.plus), 'Add calendar'),
+      el('div', { class: 'grid2' },
+        field('Agenda shows next', select([[3, '3 days'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days']], w.calendar.days, reload((v) => (w.calendar.days = +v)))),
+        side(w.calendar))),
+    section('Server stats',
+      toggle('Show CPU / RAM / disk / network', w.stats.enabled, reload((v) => (w.stats.enabled = v))),
+      toggle('Visible without logging in', w.stats.public, reload((v) => (w.stats.public = v)), 'Off = only shown when you are logged in.'),
+      side(w.stats)),
+    section('Docker containers',
+      S.info.docker ? null : el('p', { class: 'warn small' }, 'Docker socket is not mounted in the container — see README.'),
+      toggle('Show container list', w.docker.enabled, reload((v) => (w.docker.enabled = v))),
+      toggle('Hide stopped containers', w.docker.hideStopped, reload((v) => (w.docker.hideStopped = v))),
+      toggle('Visible without logging in', w.docker.public, reload((v) => (w.docker.public = v))),
+      side(w.docker)));
+}
+
+// ------------------------------------------------------------------ Apps & Docker
+function allAppObjs() {
+  const out = [];
+  for (const it of S.cfg.items) { if (it.type === 'folder') out.push(...it.items); else out.push(it); }
+  return out;
+}
+function apps() {
+  const list = el('div', { class: 'dk-add-list' }, el('div', { class: 'muted small' }, 'Loading containers…'));
+  const draw = async () => {
+    let d;
+    try { d = await api('GET', '/api/docker/containers'); } catch (e) { return list.replaceChildren(el('div', { class: 'err small' }, e.message)); }
+    if (!d.available) return list.replaceChildren(el('p', { class: 'warn small' }, 'Docker is not connected. Mount /var/run/docker.sock (read-only) into the container.'));
+    S.dockerAll = d.containers;
+    const linked = new Set(allAppObjs().map((a) => a.container).filter(Boolean));
+    list.replaceChildren(
+      !d.hostIp ? el('p', { class: 'warn small' }, 'Tip: set HOST_IP in the stack so container links can be built automatically (e.g. http://192.168.1.12:8989).') : null,
+      ...d.containers.map((c) => el('div', { class: `dk-add ${c.state}` },
+        el('div', { class: 'tile-icon mini-ic' }, iconNode({ name: c.title, icon: c.icon })),
+        el('div', { class: 'grow' }, el('b', {}, c.title), el('div', { class: 'muted small' }, `${c.state} · ${c.image}`), c.url ? el('div', { class: 'small' }, c.url) : el('div', { class: 'muted small' }, 'no published web port')),
+        linked.has(c.name) ? el('span', { class: 'muted small' }, 'Added ✓') : el('button', { class: 'btn small', onclick: () => {
+          S.cfg.items.push({ id: newId(), type: 'app', name: c.title, url: c.url || '', icon: c.icon || '', color: '', description: '', container: c.name, ping: true });
+          save(); renderApps(); draw(); toast(`${c.title} added`, 'ok');
+        } }, svg(ICONS.plus), 'Add'))));
+  };
+  draw();
+  const addAll = async () => {
+    const linked = new Set(allAppObjs().map((a) => a.container).filter(Boolean));
+    const add = (S.dockerAll || []).filter((c) => c.url && !linked.has(c.name));
+    if (!add.length) return toast('Nothing new with a web port', 'info');
+    const folder = { id: newId(), type: 'folder', name: 'Docker', items: add.map((c) => ({ id: newId(), type: 'app', name: c.title, url: c.url, icon: c.icon, color: '', description: '', container: c.name, ping: true })) };
+    S.cfg.items.push(folder); save(); renderApps(); draw(); toast(`Added ${add.length} apps in a “Docker” folder`, 'ok');
+  };
+  const fixIcons = async (btn) => {
+    btn.disabled = true;
+    let n = 0;
+    for (const a of allAppObjs().filter((x) => !x.icon)) {
+      try { const r = await api('GET', `/api/icons/guess?name=${encodeURIComponent(a.name)}&url=${encodeURIComponent(a.url)}`); if (r.icon) { a.icon = r.icon; n++; } } catch {}
+    }
+    save(); renderApps(); btn.disabled = false; toast(`Found ${n} icons`, 'ok');
+  };
+  const localize = async (btn) => {
+    btn.disabled = true;
+    let n = 0;
+    for (const a of allAppObjs().filter((x) => x.icon && !x.icon.startsWith('/'))) {
+      try { a.icon = (await api('POST', '/api/icons/cache', { url: a.icon })).url; n++; } catch {}
+    }
+    save(); renderApps(); btn.disabled = false; toast(`Saved ${n} icons locally`, 'ok');
+  };
+  return el('div', {},
+    section('Organize',
+      el('p', { class: 'muted small' }, 'Tip: click the pencil, then drag an app onto another app to make a folder (like a phone). Drag onto the edge of a tile to reorder.'),
+      el('div', { class: 'btn-row' },
+        el('button', { class: 'btn small', onclick: () => { S.cfg.items.sort((x, y) => (x.type === y.type ? x.name.localeCompare(y.name) : x.type === 'folder' ? -1 : 1)); S.cfg.items.forEach((f) => f.type === 'folder' && f.items.sort((x, y) => x.name.localeCompare(y.name))); save(); renderApps(); toast('Sorted', 'ok'); } }, 'Sort A–Z'),
+        el('button', { class: 'btn small', onclick: (e) => fixIcons(e.currentTarget) }, 'Find missing icons'),
+        el('button', { class: 'btn small', onclick: (e) => localize(e.currentTarget) }, 'Store all icons locally'))),
+    section('Docker containers',
+      el('p', { class: 'muted small' }, 'Add running containers as apps. Linked tiles show live container state. Labels jarvis.name / jarvis.url / jarvis.icon on a container override the guesses.'),
+      el('div', { class: 'btn-row' }, el('button', { class: 'btn small', onclick: draw }, svg(ICONS.refresh), 'Refresh'), el('button', { class: 'btn small', onclick: addAll }, 'Add all with web ports')),
+      list));
+}
+
+// ------------------------------------------------------------------ Import / Backup
+function importTab() {
+  const opts = { mode: 'append', tagsAsFolders: true, onlyPinned: false, heimdallUrl: '', userId: '' };
+  const out = el('div', { class: 'import-out' });
+  const mountedBox = el('div', {}, el('div', { class: 'muted small' }, 'Checking for a mounted Heimdall folder…'));
+  const run = async (btn, payload) => {
+    btn.disabled = true;
+    out.replaceChildren(el('div', { class: 'muted small' }, 'Importing and fetching icons… this can take a minute.'));
+    try {
+      const r = await api('POST', `/api/u/${S.slug}/import/heimdall`, { ...opts, ...payload });
+      S.cfg = await api('GET', `/api/u/${S.slug}`);
+      render();
+      out.replaceChildren(el('div', { class: 'ok small' }, `Found ${r.found} apps (${r.folders} folders), added ${r.added}. ${r.withIcon} have icons.`));
+      toast('Heimdall import done', 'ok');
+    } catch (e) { out.replaceChildren(el('div', { class: 'err small' }, e.message)); }
+    btn.disabled = false;
+  };
+  api('GET', '/api/heimdall/status').then((st) => {
+    if (!st.mounted) return mountedBox.replaceChildren(el('p', { class: 'muted small' }, `Best option: mount your Heimdall config folder at ${st.dir} (read-only) to import with the exact icons — see README.`));
+    mountedBox.replaceChildren(
+      el('p', { class: 'ok small' }, st.error ? `Found Heimdall at ${st.dir} but could not read it: ${st.error}` : `Found Heimdall data: ${st.items} apps, ${st.tags} tags.`),
+      st.users && st.users.length > 1 ? field('Heimdall user', select([['', 'All users'], ...st.users.map((u) => [u.id, u.username])], '', (v) => (opts.userId = v))) : null,
+      el('button', { class: 'btn primary', onclick: (e) => run(e.currentTarget, { source: 'mounted' }) }, 'Import from Heimdall folder'));
+  }).catch(() => mountedBox.replaceChildren());
+
+  return el('div', {},
+    section('Import from Heimdall',
+      el('div', { class: 'grid2' },
+        field('Mode', select([['append', 'Add to my apps (skip duplicates)'], ['replace', 'Replace all my apps']], opts.mode, (v) => (opts.mode = v))),
+        el('div', {}, toggle('Heimdall tags → folders', true, (v) => (opts.tagsAsFolders = v)), toggle('Only pinned items', false, (v) => (opts.onlyPinned = v)))),
+      mountedBox,
+      el('hr'),
+      el('p', { class: 'small' }, 'Or upload the JSON file from Heimdall (Settings → Export / “Export items”).'),
+      field('Heimdall address (optional, used to fetch its icons)', el('input', { placeholder: 'http://192.168.1.12:8080', oninput: (e) => (opts.heimdallUrl = e.target.value.trim()) }), 'If Heimdall is still running, its icons are copied from it. Otherwise icons are matched by app name.'),
+      el('button', { class: 'btn', onclick: async (e) => {
+        const btn = e.currentTarget;
+        const [f] = await pickFile('.json,application/json');
+        if (f) run(btn, { data: await f.text() });
+      } }, svg(ICONS.upload), 'Upload Heimdall JSON'),
+      out),
+    section('Backup & restore',
+      el('p', { class: 'muted small' }, 'Download everything on this page (apps, folders, widgets, look) as a file, or restore one.'),
+      el('div', { class: 'btn-row' },
+        el('a', { class: 'btn small', href: `/api/u/${S.slug}/export`, download: '' }, 'Download backup'),
+        el('button', { class: 'btn small', onclick: async () => {
+          const [f] = await pickFile('.json,application/json');
+          if (!f) return;
+          try {
+            const d = JSON.parse(await f.text());
+            if (!d.jarvisExport || !Array.isArray(d.items)) throw new Error('Not a dashboard backup file');
+            if (!(await confirmBox('Replace this page’s apps and settings with the backup?', 'Restore'))) return;
+            for (const k of ['theme', 'appearance', 'widgets', 'items']) if (d[k]) S.cfg[k] = d[k];
+            save(); render(); reloadWidgets(); toast('Restored', 'ok');
+          } catch (e) { toast(e.message, 'error'); }
+        } }, 'Restore backup'))));
+}
+
+// ------------------------------------------------------------------ Security
+function account() {
+  const pw1 = el('input', { type: 'password', placeholder: 'New password', autocomplete: 'new-password' });
+  const pw2 = el('input', { type: 'password', placeholder: 'Repeat password', autocomplete: 'new-password' });
+  const me = S.me;
+  return el('div', {},
+    section('Who can edit this page',
+      el('p', { class: 'muted small' }, me.adminConfigured
+        ? 'The admin password (ADMIN_PASSWORD) can always edit. Give this page its own password so its owner can edit it too.'
+        : 'No ADMIN_PASSWORD is set, so pages without a password can be edited by anyone who can open them. Set ADMIN_PASSWORD in the stack if this is reachable from the internet.'),
+      el('p', { class: 'small' }, me.hasPassword ? 'This page has its own password.' : 'This page has no password of its own.'),
+      field('Page password', el('div', { class: 'stack' }, pw1, pw2)),
+      el('div', { class: 'btn-row' },
+        el('button', { class: 'btn primary small', onclick: async () => {
+          if (!pw1.value || pw1.value !== pw2.value) return toast('Passwords are empty or do not match', 'warn');
+          await api('POST', `/api/u/${S.slug}/password`, { password: pw1.value });
+          S.me = await api('GET', `/api/u/${S.slug}/me`); S.cfg.hasPassword = true; toast('Password set', 'ok'); drawTab();
+        } }, 'Set password'),
+        me.hasPassword ? el('button', { class: 'btn small danger', onclick: async () => {
+          if (!(await confirmBox('Remove this page’s password?', 'Remove'))) return;
+          await api('POST', `/api/u/${S.slug}/password`, { password: '' });
+          S.me = await api('GET', `/api/u/${S.slug}/me`); S.cfg.private = false; toast('Password removed', 'ok'); drawTab();
+        } }, 'Remove password') : null)),
+    section('Privacy',
+      toggle('Private page (password needed to even view it)', S.cfg.private, (v) => {
+        if (v && !me.hasPassword && !me.adminConfigured) { toast('Set a page password or ADMIN_PASSWORD first', 'warn'); drawTab(); return; }
+        S.cfg.private = v; save();
+      })),
+    section('Session',
+      el('button', { class: 'btn small', onclick: async () => { await api('POST', '/api/logout'); location.reload(); } }, svg(ICONS.logout), 'Log out')));
+}
+
+// ------------------------------------------------------------------ Pages (admin)
+function pages() {
+  if (!S.me.isAdmin) {
+    return el('div', {}, section('Pages', el('p', { class: 'muted small' }, 'Log in with the admin password to add or remove pages.'),
+      el('button', { class: 'btn small', onclick: loginModal }, svg(ICONS.lock), 'Admin log in')));
+  }
+  const listBox = el('div', { class: 'page-list' });
+  const draw = async () => {
+    const info = await api('GET', '/api/info');
+    listBox.replaceChildren(...info.users.map((u) => el('div', { class: 'page-row' },
+      el('a', { href: `/${u.slug}`, class: 'grow' }, el('b', {}, u.name), el('span', { class: 'muted small' }, `  /${u.slug} · ${u.theme}${u.private ? ' · private' : ''}`)),
+      el('button', { class: 'btn small', onclick: async () => {
+        const ns = prompt(`New address for ${u.name} (letters, numbers, dashes):`, u.slug);
+        if (!ns || ns === u.slug) return;
+        try { await api('POST', `/api/users/${u.slug}/rename`, { slug: ns }); if (u.slug === S.slug) location.href = `/${ns}`; else draw(); } catch (e) { toast(e.message, 'error'); }
+      } }, 'Rename'),
+      el('button', { class: 'btn small danger', onclick: async () => {
+        if (!(await confirmBox(`Delete the page “${u.name}” (/${u.slug}) and all its pictures?`))) return;
+        await api('DELETE', `/api/users/${u.slug}`);
+        if (u.slug === S.slug) location.href = '/'; else draw();
+      } }, 'Delete'))));
+  };
+  draw();
+  const n = { slug: '', name: '', theme: 'floral', cloneFrom: '', password: '' };
+  return el('div', {},
+    section('All pages', listBox),
+    section('Add a page',
+      el('div', { class: 'grid2' },
+        field('Address', el('input', { placeholder: 'wife', oninput: (e) => (n.slug = e.target.value.toLowerCase()) }), `${location.host}/<address>`),
+        field('Name', el('input', { placeholder: 'Sarah', oninput: (e) => (n.name = e.target.value) }))),
+      el('div', { class: 'grid2' },
+        field('Theme', select(S.info.themes.map((t) => [t, (THEME_INFO[t] || [t])[0]]), n.theme, (v) => (n.theme = v))),
+        field('Copy apps from', select([['', '— Start empty —'], ...S.info.users.map((u) => [u.slug, u.name])], '', (v) => (n.cloneFrom = v)))),
+      field('Page password (optional)', el('input', { type: 'password', autocomplete: 'new-password', oninput: (e) => (n.password = e.target.value) })),
+      el('button', { class: 'btn primary', onclick: async () => {
+        try { await api('POST', '/api/users', n); toast(`Created /${n.slug}`, 'ok'); S.info = await api('GET', '/api/info'); drawTab(); } catch (e) { toast(e.message, 'error'); }
+      } }, svg(ICONS.plus), 'Create page')));
+}

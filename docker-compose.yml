@@ -1,0 +1,31 @@
+# Portainer stack: Stacks → Add stack → paste this (Web editor), or use "Repository" pointing at this repo.
+# Before the first deploy: stop/remove the Heimdall container (it is using port 80).
+services:
+  jarvis:
+    image: ghcr.io/metman2013/jarvis:latest
+    # To build from source instead of pulling the image, comment out "image" above and uncomment:
+    # build: .
+    container_name: jarvis
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    environment:
+      - TZ=America/Chicago                     # your time zone (clock, calendar)
+      - ADMIN_PASSWORD=change-me               # REQUIRED if reachable from the internet; unlocks editing on every page
+      - HOST_IP=192.168.1.12                   # used to build links for Docker containers (http://HOST_IP:port)
+      - INITIAL_USERS=me:Me:jarvis,wife:Wife:floral   # first run only: address:Name:theme,…  → /me and /wife
+      - DEFAULT_USER=                          # optional: send home.koeble.dev/ straight to this page (e.g. me)
+      - DISK_PATHS=System:/host/root           # disks for the stats widget, Label:/path,… (paths inside the container)
+      # - DOCKER_HOST=tcp://docker-socket-proxy:2375   # optional: use a socket proxy instead of the socket mount
+    volumes:
+      - jarvis-data:/data                          # pages, uploads, icons (back this up)
+      - /var/run/docker.sock:/var/run/docker.sock:ro   # container list + status (read-only)
+      - /proc:/host/proc:ro                        # host CPU / RAM / network stats
+      - /:/host/root:ro                            # host disk usage (only statfs is used)
+      # Import from Heimdall with its exact icons: point this at Heimdall's /config folder (the one holding www/app.sqlite)
+      # - /path/to/heimdall/config:/heimdall:ro
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"   # optional auto-update with Watchtower
+
+volumes:
+  jarvis-data:

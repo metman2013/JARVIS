@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Home</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Orbitron:wght@700&family=Pacifico&display=swap">
+  <link rel="stylesheet" href="/static/css/base.css">
+  <style>
+    body { background: radial-gradient(ellipse at 50% 0%, #15243d, #070b12 70%); min-height: 100vh; }
+    .who { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 36px; padding: 30px; text-align: center; }
+    .who h1 { margin: 0; font-weight: 600; font-size: 30px; }
+    .people { display: flex; flex-wrap: wrap; gap: 28px; justify-content: center; }
+    .person { width: 170px; text-decoration: none; color: var(--text); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+    .avatar { width: 150px; height: 150px; border-radius: 26px; display: grid; place-items: center; font-size: 56px; font-weight: 700; transition: transform .2s, box-shadow .2s; border: 3px solid transparent; position: relative; overflow: hidden; }
+    .person:hover .avatar { transform: translateY(-6px); border-color: #fff; }
+    .avatar.jarvis { background: radial-gradient(circle, #06364a, #01070d 70%); color: #00e5ff; font-family: Orbitron, sans-serif; text-shadow: 0 0 14px #00e5ff; box-shadow: inset 0 0 30px rgba(0,229,255,.35); }
+    .avatar.jarvis::before { content: ''; position: absolute; inset: 18px; border-radius: 50%; border: 2px dashed rgba(0,229,255,.5); animation: s 12s linear infinite; }
+    @keyframes s { to { transform: rotate(360deg); } }
+    .avatar.floral { background: linear-gradient(135deg, #fde2e8, #f3eaff); color: #e07a9b; font-family: Pacifico, cursive; font-weight: 400; }
+    .avatar.floral::after { content: '🐱'; position: absolute; right: 10px; bottom: 6px; font-size: 26px; }
+    .avatar.midnight { background: linear-gradient(160deg, #273349, #121826); color: #5aa9ff; }
+    .avatar.daylight { background: linear-gradient(160deg, #fff, #dbe4f0); color: #2563eb; }
+    .avatar.other { background: #333; }
+    .person b { font-size: 18px; }
+    .lock { position: absolute; top: 8px; right: 10px; font-size: 14px; }
+    .foot { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div id="app" class="who"></div>
+  <script type="module">
+    import { el, api } from '/static/js/common.js';
+    const app = document.getElementById('app');
+    const missing = location.pathname !== '/';
+    try {
+      const info = await api('GET', '/api/info');
+      document.title = 'Home';
+      app.append(
+        el('h1', {}, missing ? 'That page doesn’t exist' : 'Who’s here?'),
+        el('div', { class: 'people' }, info.users.map((u) => el('a', { class: 'person', href: `/${u.slug}` },
+          el('div', { class: `avatar ${['jarvis', 'floral', 'midnight', 'daylight'].includes(u.theme) ? u.theme : 'other'}` },
+            u.private ? el('span', { class: 'lock' }, '🔒') : null, (u.name || u.slug).slice(0, 1).toUpperCase()),
+          el('b', {}, u.name), el('span', { class: 'muted small' }, `/${u.slug}`)))),
+        el('div', { class: 'foot' }, `Add pages from any dashboard: Settings → Pages · v${info.version}`));
+    } catch (e) { app.append(el('h1', {}, 'Dashboard unavailable'), el('p', {}, e.message)); }
+  </script>
+</body>
+</html>

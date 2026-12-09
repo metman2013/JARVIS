@@ -1,0 +1,313 @@
+'use strict';
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const store = require('./store');
+const auth = require('./auth');
+const docker = require('./docker');
+const stats = require('./stats');
+const weather = require('./weather');
+const calendar = require('./calendar');
+const icons = require('./icons');
+const heimdall = require('./heimdall');
+const { request, cached } = require('./net');
+const pkg = require('../package.json');
+
+const PORT = +process.env.PORT || 80;
+const PUBLIC = path.join(__dirname, '..', 'public');
+const DEFAULT_USER = process.env.DEFAULT_USER || '';
+const HOST_IP = process.env.HOST_IP || '';
+
+store.seed();
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', true);
+app.use(express.json({ limit: '25mb' }));
+
+// ---------- static
+const noScript = (res) => {
+  res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+};
+app.use('/static', express.static(PUBLIC, { maxAge: '1h' }));
+app.use('/uploads', express.static(store.DIRS.uploads, { maxAge: '30d', setHeaders: noScript }));
+app.use('/icons', express.static(store.DIRS.icons, { maxAge: '30d', setHeaders: noScript }));
+app.use('/themes', express.static(store.DIRS.themes, { maxAge: '5m' }), express.static(path.join(PUBLIC, 'themes'), { maxAge: '1h' }));
+app.get('/health', (req, res) => res.json({ ok: true, version: pkg.version }));
+app.get('/favicon.ico', (req, res) => res.sendFile(path.join(PUBLIC, 'favicon.svg')));
+
+// ---------- helpers
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch((e) => {
+  console.error('[error]', req.method, req.path, e.message);
+  res.status(500).json({ error: e.message });
+});
+function loadUser(req, res, next) {
+  const u = store.getUser(req.params.slug);
+  if (!u) return res.status(404).json({ error: 'No such page' });
+  req.user = u;
+  next();
+}
+const requireView = (req, res, next) => (auth.canView(req, req.user) ? next() : res.status(401).json({ error: 'login required' }));
+const requireEdit = (req, res, next) => (auth.canEdit(req, req.user) ? next() : res.status(401).json({ error: 'login required' }));
+const requireAdmin = (req, res, next) => (auth.isAdmin(req) ? next() : res.status(401).json({ error: 'admin login required' }));
+// Any editor of any page (used for docker list, icon caching)
+const requireAnyEditor = (req, res, next) => {
+  if (auth.isAdmin(req) || store.listUsers().some((u) => auth.canEdit(req, u))) return next();
+  res.status(401).json({ error: 'login required' });
+};
+const publicUser = (u) => { const { passwordHash, ...rest } = u; return { ...rest, hasPassword: !!passwordHash }; };
+const themeList = () => {
+  const names = new Set();
+  for (const dir of [path.join(PUBLIC, 'themes'), store.DIRS.themes]) {
+    try { for (const f of fs.readdirSync(dir)) if (f.endsWith('.css')) names.add(f.slice(0, -4)); } catch {}
+  }
+  return [...names].sort();
+};
+
+// ---------- global info
+app.get('/api/info', (req, res) => {
+  res.json({
+    version: pkg.version,
+    themes: themeList(),
+    docker: docker.available(),
+    hostIp: HOST_IP,
+    adminConfigured: auth.adminConfigured(),
+    isAdmin: auth.isAdmin(req),
+    users: store.listUsers().map((u) => ({ slug: u.slug, name: u.name, theme: u.theme, private: u.private, title: u.appearance.title })),
+  });
+});
+
+app.post('/api/login', (req, res) => {
+  const user = req.body.slug ? store.getUser(req.body.slug) : null;
+  if (auth.login(req, res, user, String(req.body.password || ''))) return res.json({ ok: true, admin: auth.getSession(req).admin });
+  setTimeout(() => res.status(401).json({ error: 'Wrong password' }), 600);
+});
+app.post('/api/logout', (req, res) => { auth.clearSession(res); res.json({ ok: true }); });
+
+// ---------- admin: pages
+app.post('/api/users', requireAdmin, (req, res) => {
+  const slug = String(req.body.slug || '').toLowerCase().trim();
+  if (!store.validSlug(slug)) return res.status(400).json({ error: 'Use 1-32 lowercase letters, numbers or dashes (not a reserved word).' });
+  if (store.getUser(slug)) return res.status(409).json({ error: 'That page already exists' });
+  const cfg = store.defaultConfig(slug, req.body.name || slug, req.body.theme || 'midnight');
+  const src = req.body.cloneFrom && store.getUser(req.body.cloneFrom);
+  if (src) cfg.items = JSON.parse(JSON.stringify(src.items));
+  if (req.body.password) cfg.passwordHash = auth.hashPassword(req.body.password);
+  store.saveUser(cfg);
+  res.json(publicUser(cfg));
+});
+app.delete('/api/users/:slug', requireAdmin, loadUser, (req, res) => res.json({ ok: store.deleteUser(req.user.slug) }));
+app.post('/api/users/:slug/rename', requireAdmin, loadUser, (req, res) => {
+  const nu = store.renameUser(req.user.slug, String(req.body.slug || '').toLowerCase().trim());
+  if (!nu) return res.status(400).json({ error: 'Invalid or taken name' });
+  res.json(publicUser(nu));
+});
+
+// ---------- page config
+app.get('/api/u/:slug/me', loadUser, (req, res) => {
+  const s = auth.getSession(req);
+  res.json({
+    canView: auth.canView(req, req.user),
+    canEdit: auth.canEdit(req, req.user),
+    isAdmin: auth.isAdmin(req),
+    loggedIn: s.admin || s.users.includes(req.user.slug),
+    adminConfigured: auth.adminConfigured(),
+    hasPassword: !!req.user.passwordHash,
+    private: req.user.private,
+    name: req.user.name,
+    theme: req.user.theme,
+  });
+});
+app.get('/api/u/:slug', loadUser, requireView, (req, res) => res.json(publicUser(req.user)));
+
+const ALLOWED_KEYS = ['name', 'theme', 'private', 'appearance', 'widgets', 'items'];
+app.put('/api/u/:slug', loadUser, requireEdit, (req, res) => {
+  const body = req.body || {};
+  const next = { ...req.user };
+  for (const k of ALLOWED_KEYS) if (body[k] !== undefined) next[k] = body[k];
+  if (!Array.isArray(next.items)) return res.status(400).json({ error: 'items must be an array' });
+  next.slug = req.user.slug;
+  next.passwordHash = req.user.passwordHash;
+  next.updatedAt = new Date().toISOString();
+  store.saveUser(store.withDefaults(next));
+  res.json({ ok: true, updatedAt: next.updatedAt });
+});
+
+app.post('/api/u/:slug/password', loadUser, requireEdit, (req, res) => {
+  const u = req.user;
+  u.passwordHash = req.body.password ? auth.hashPassword(String(req.body.password)) : null;
+  if (!u.passwordHash) u.private = false;
+  store.saveUser(u);
+  if (u.passwordHash) auth.login(req, res, u, String(req.body.password));
+  res.json({ ok: true, hasPassword: !!u.passwordHash });
+});
+
+app.get('/api/u/:slug/export', loadUser, requireEdit, (req, res) => {
+  const { passwordHash, ...data } = req.user;
+  res.setHeader('Content-Disposition', `attachment; filename="jarvis-${req.user.slug}-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.json({ jarvisExport: 1, version: pkg.version, ...data });
+});
+
+// ---------- uploads (raw body; filename optional)
+const UPLOAD_KINDS = { background: 'backgrounds', icon: 'icons' };
+app.post('/api/u/:slug/upload', loadUser, requireEdit, express.raw({ type: () => true, limit: '40mb' }), (req, res) => {
+  const kind = UPLOAD_KINDS[req.query.kind] || 'backgrounds';
+  const ext = icons.extFrom(req.headers['content-type'], String(req.query.name || ''));
+  if (!ext || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'Please upload an image (png, jpg, webp, gif, svg, avif)' });
+  const dir = path.join(store.DIRS.uploads, req.user.slug, kind);
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
+  fs.writeFileSync(path.join(dir, name), req.body);
+  res.json({ url: `/uploads/${req.user.slug}/${kind}/${name}` });
+});
+app.get('/api/u/:slug/uploads', loadUser, requireEdit, (req, res) => {
+  const dir = path.join(store.DIRS.uploads, req.user.slug, 'backgrounds');
+  let files = [];
+  try { files = fs.readdirSync(dir).map((f) => `/uploads/${req.user.slug}/backgrounds/${f}`); } catch {}
+  res.json({ backgrounds: files });
+});
+app.delete('/api/u/:slug/uploads', loadUser, requireEdit, (req, res) => {
+  const url = String(req.query.url || '');
+  const prefix = `/uploads/${req.user.slug}/`;
+  if (!url.startsWith(prefix) || url.includes('..')) return res.status(400).json({ error: 'bad path' });
+  fs.rmSync(path.join(store.DIRS.uploads, url.slice('/uploads/'.length)), { force: true });
+  res.json({ ok: true });
+});
+
+// ---------- widgets data
+app.get('/api/u/:slug/calendar', loadUser, requireView, wrap(async (req, res) => {
+  const w = req.user.widgets.calendar;
+  res.json(await calendar.eventsFor(w.feeds || [], w.days || 14));
+}));
+
+app.get('/api/weather', wrap(async (req, res) => {
+  const { lat, lon, units } = req.query;
+  if (!isFinite(lat) || !isFinite(lon)) return res.status(400).json({ error: 'lat/lon required' });
+  res.json(await weather.forecast(lat, lon, units));
+}));
+app.get('/api/geocode', wrap(async (req, res) => res.json(await weather.geocode(String(req.query.q || '').slice(0, 100)))));
+
+app.get('/api/u/:slug/stats', loadUser, requireView, (req, res) => {
+  if (!req.user.widgets.stats.public && !auth.canEdit(req, req.user)) return res.status(403).json({ error: 'hidden' });
+  res.json(stats.getStats());
+});
+
+app.get('/api/u/:slug/docker', loadUser, requireView, wrap(async (req, res) => {
+  if (!req.user.widgets.docker.public && !auth.canEdit(req, req.user)) return res.status(403).json({ error: 'hidden' });
+  const list = await docker.listContainers();
+  if (!list) return res.json({ available: false, containers: [] });
+  res.json({ available: true, containers: list.map(({ id, name, title, state, status, health, url, icon, stack }) => ({ id, name, title, state, status, health, url, icon, stack })) });
+}));
+app.get('/api/docker/containers', requireAnyEditor, wrap(async (req, res) => {
+  const list = await docker.listContainers();
+  res.json({ available: !!list, hostIp: HOST_IP, containers: list || [] });
+}));
+
+// Status for each app: HTTP reachability (pinged from the server, so LAN addresses work) + linked container state
+const pingCache = cached(45 * 1000);
+async function ping(url) {
+  return pingCache(url, async () => {
+    try {
+      let r = await request(url, { method: 'HEAD', timeout: 5000 });
+      if (r.status === 405 || r.status === 501) r = await request(url, { timeout: 5000, maxBytes: 2e5 });
+      return { up: r.status < 500, code: r.status, ms: r.ms };
+    } catch (e) {
+      return { up: false, error: e.message };
+    }
+  });
+}
+app.get('/api/u/:slug/status', loadUser, requireView, wrap(async (req, res) => {
+  const apps = [];
+  for (const it of req.user.items) {
+    if (it.type === 'folder') apps.push(...(it.items || [])); else apps.push(it);
+  }
+  const out = {};
+  let containers = null;
+  if (apps.some((a) => a.container)) { try { containers = await docker.listContainers(); } catch {} }
+  await Promise.all(apps.map(async (a) => {
+    const s = {};
+    if (a.ping !== false && /^https?:\/\//.test(a.url || '')) Object.assign(s, await ping(a.url));
+    if (a.container && containers) {
+      const c = containers.find((x) => x.name === a.container);
+      s.container = c ? { state: c.state, status: c.status, health: c.health } : { state: 'missing' };
+    }
+    out[a.id] = s;
+  }));
+  res.json(out);
+}));
+
+// ---------- icons
+app.get('/api/icons/guess', requireAnyEditor, wrap(async (req, res) => res.json({ icon: await icons.guessIcon(req.query.name, req.query.url) })));
+app.post('/api/icons/cache', requireAnyEditor, wrap(async (req, res) => {
+  let url = String(req.body.url || '');
+  if (url.startsWith('di:')) url = icons.DI_BASE + url.slice(3) + '.png';
+  res.json({ url: await icons.cacheRemote(url) });
+}));
+app.get('/api/icons/favicon', requireAnyEditor, wrap(async (req, res) => {
+  // Find a site's own icon: apple-touch-icon / icon links, then /favicon.ico
+  const target = String(req.query.url || '');
+  const r = await request(target, { timeout: 8000, maxBytes: 1e6 });
+  const html = r.body.toString('utf8');
+  const links = [...html.matchAll(/<link[^>]+>/gi)].map((m) => m[0]).filter((l) => /rel=["'][^"']*(apple-touch-icon|icon)[^"']*["']/i.test(l));
+  links.sort((a, b) => (/apple-touch/i.test(b) ? 1 : 0) - (/apple-touch/i.test(a) ? 1 : 0));
+  const cands = links.map((l) => (/href=["']([^"']+)["']/i.exec(l) || [])[1]).filter(Boolean).map((h) => new URL(h, r.url).toString());
+  cands.push(new URL('/favicon.ico', r.url).toString());
+  for (const c of cands) { try { return res.json({ url: await icons.cacheRemote(c) }); } catch {} }
+  res.status(404).json({ error: 'No icon found' });
+}));
+
+// ---------- heimdall import
+app.get('/api/heimdall/status', requireAnyEditor, (req, res) => res.json(heimdall.status()));
+function mergeItems(user, imported, mode) {
+  if (mode === 'replace') { user.items = imported; return imported.length; }
+  const key = (a) => `${(a.name || '').toLowerCase()}|${(a.url || '').toLowerCase()}`;
+  const existing = new Set();
+  for (const it of user.items) { if (it.type === 'folder') (it.items || []).forEach((a) => existing.add(key(a))); else existing.add(key(it)); }
+  let added = 0;
+  for (const it of imported) {
+    if (it.type === 'folder') {
+      it.items = it.items.filter((a) => !existing.has(key(a)));
+      const same = user.items.find((x) => x.type === 'folder' && x.name.toLowerCase() === it.name.toLowerCase());
+      if (same) { same.items.push(...it.items); added += it.items.length; } else if (it.items.length) { user.items.push(it); added += it.items.length; }
+    } else if (!existing.has(key(it))) { user.items.push(it); added++; }
+  }
+  return added;
+}
+app.post('/api/u/:slug/import/heimdall', loadUser, requireEdit, wrap(async (req, res) => {
+  const { data, mode, heimdallUrl, tagsAsFolders = true, onlyPinned = false, source, userId } = req.body;
+  const opts = { heimdallUrl, tagsAsFolders, onlyPinned, userId: userId === '' || userId == null ? null : +userId };
+  let items;
+  try {
+    items = source === 'mounted' ? await heimdall.importMounted(opts) : await heimdall.importExport(data, opts);
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
+  }
+  const user = store.getUser(req.user.slug);
+  const added = mergeItems(user, items, mode);
+  store.saveUser(user);
+  const count = (arr) => arr.reduce((n, i) => n + (i.type === 'folder' ? i.items.length : 1), 0);
+  const withIcon = items.flatMap((i) => (i.type === 'folder' ? i.items : [i])).filter((i) => i.icon).length;
+  res.json({ ok: true, found: count(items), added, withIcon, folders: items.filter((i) => i.type === 'folder').length });
+}));
+
+// ---------- pages
+const sendPage = (file) => (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(PUBLIC, file));
+};
+app.get('/', (req, res, next) => {
+  if (DEFAULT_USER && store.getUser(DEFAULT_USER)) return res.redirect(302, '/' + DEFAULT_USER);
+  next();
+}, sendPage('index.html'));
+app.get('/:slug', (req, res, next) => (store.getUser(req.params.slug) ? next() : res.status(404).sendFile(path.join(PUBLIC, 'index.html'))), sendPage('dash.html'));
+app.get('/:slug/', (req, res) => res.redirect(301, '/' + req.params.slug));
+app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
+
+app.listen(PORT, () => {
+  console.log(`[jarvis] v${pkg.version} listening on :${PORT}`);
+  console.log(`[jarvis] pages: ${store.listUsers().map((u) => '/' + u.slug).join(', ')}`);
+  if (!auth.adminConfigured()) console.log('[jarvis] WARNING: ADMIN_PASSWORD not set — all pages without their own password are editable by anyone.');
+  console.log(`[jarvis] docker: ${docker.available() ? 'connected' : 'not available'}; heimdall import folder: ${heimdall.status().mounted ? 'found' : 'not mounted'}`);
+});
