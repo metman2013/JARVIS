@@ -19,6 +19,7 @@ const PORT = +process.env.PORT || 80;
 const PUBLIC = path.join(__dirname, '..', 'public');
 const DEFAULT_USER = process.env.DEFAULT_USER || '';
 const HOST_IP = process.env.HOST_IP || '';
+const BUILD = (process.env.BUILD_SHA || 'dev').slice(0, 7);
 
 store.seed();
 const app = express();
@@ -31,11 +32,12 @@ const noScript = (res) => {
   res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
   res.setHeader('X-Content-Type-Options', 'nosniff');
 };
-app.use('/static', express.static(PUBLIC, { maxAge: '1h' }));
+const revalidate = (res) => res.setHeader('Cache-Control', 'no-cache');
+app.use('/static', express.static(PUBLIC, { setHeaders: revalidate }));
 app.use('/uploads', express.static(store.DIRS.uploads, { maxAge: '30d', setHeaders: noScript }));
 app.use('/icons', express.static(store.DIRS.icons, { maxAge: '30d', setHeaders: noScript }));
-app.use('/themes', express.static(store.DIRS.themes, { maxAge: '5m' }), express.static(path.join(PUBLIC, 'themes'), { maxAge: '1h' }));
-app.get('/health', (req, res) => res.json({ ok: true, version: pkg.version }));
+app.use('/themes', express.static(store.DIRS.themes, { setHeaders: revalidate }), express.static(path.join(PUBLIC, 'themes'), { setHeaders: revalidate }));
+app.get('/health', (req, res) => res.json({ ok: true, version: pkg.version, build: BUILD }));
 app.get('/favicon.ico', (req, res) => res.sendFile(path.join(PUBLIC, 'favicon.svg')));
 
 // ---------- helpers
@@ -80,6 +82,7 @@ const themeList = () => {
 app.get('/api/info', (req, res) => {
   res.json({
     version: pkg.version,
+    build: BUILD,
     themes: themeList(),
     docker: docker.available(),
     hostIp: HOST_IP,
@@ -335,7 +338,7 @@ app.get('/:slug/', (req, res) => res.redirect(301, '/' + req.params.slug));
 app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
 
 app.listen(PORT, () => {
-  console.log(`[jarvis] v${pkg.version} listening on :${PORT}`);
+  console.log(`[jarvis] v${pkg.version} (build ${BUILD}) listening on :${PORT}`);
   console.log(`[jarvis] pages: ${store.listUsers().map((u) => '/' + u.slug).join(', ')}`);
   if (!auth.adminConfigured()) console.log('[jarvis] WARNING: ADMIN_PASSWORD not set — all pages without their own password are editable by anyone.');
   console.log(`[jarvis] docker: ${docker.available() ? 'connected' : 'not available'}; heimdall import folder: ${heimdall.status().mounted ? 'found' : 'not mounted'}`);

@@ -596,7 +596,7 @@ function renderDocker() {
 
 // ---- status bar
 function statusbar() {
-  return el('footer', { class: 'statusbar' }, el('span', { class: 'sb-status' }), el('span', { class: 'sb-right muted' }, `v${S.info.version}`));
+  return el('footer', { class: 'statusbar' }, el('span', { class: 'sb-status' }), el('span', { class: 'sb-right muted', title: 'Version · build' }, `v${S.info.version} · ${S.info.build}`));
 }
 
 // ------------------------------------------------------------------ apps
