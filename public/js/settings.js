@@ -90,6 +90,7 @@ function look() {
       field('Title', el('input', { value: a.title, oninput: debounce((e) => change((v) => (a.title = v))(e.target.value), 300) })),
       field('Subtitle', el('input', { value: a.subtitle, oninput: debounce((e) => change((v) => (a.subtitle = v))(e.target.value), 300) })),
       toggle('Show greeting', a.greeting, change((v) => (a.greeting = v))),
+      toggle('Daily briefing under the greeting (weather, calendar, services)', a.briefing !== false, change((v) => (a.briefing = v))),
       field('Greeting name', el('input', { value: a.greetingName, placeholder: 'sir', oninput: debounce((e) => change((v) => (a.greetingName = v))(e.target.value), 300) }), '“Good evening, sir.”'),
       el('div', { class: 'grid2' }, toggle('24-hour clock', a.clock24, change((v) => (a.clock24 = v))), toggle('Show seconds', a.showSeconds, change((v) => (a.showSeconds = v))))),
     section('App icons',

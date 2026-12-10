@@ -109,7 +109,7 @@ export function render() {
 
   const layout = el('main', { class: `layout${left.length ? '' : ' no-left'}${right.length ? '' : ' no-right'}` },
     left.length ? el('aside', { class: 'col col-left' }, left) : null,
-    el('section', { class: 'center' }, hero(), el('div', { class: 'apps-grid', id: 'apps' })),
+    el('section', { class: 'center' }, hero(), S.cfg.appearance.briefing !== false ? el('div', { class: 'briefing', id: 'briefing' }) : null, el('div', { class: 'apps-grid', id: 'apps' })),
     right.length ? el('aside', { class: 'col col-right' }, right) : null);
 
   $('#app').replaceChildren(topbar(), layout, statusbar());
@@ -268,6 +268,80 @@ function tickClock() {
   }
 }
 
+// ------------------------------------------------------------------ daily briefing
+// A short "day ahead" summary under the greeting, written in the theme's voice.
+const VOICES = {
+  jarvis: { events: ['engagement', 'engagements'], clear: 'Your schedule is clear for the rest of the day', allOk: (n) => `All ${n} systems are online.`, someDown: (l) => `Be advised: ${l} ${l.includes(',') ? 'are' : 'is'} not responding.`, tomorrow: 'Tomorrow begins with' },
+  floral: { events: ['plan', 'plans'], clear: 'Nothing else on the calendar today — enjoy it', allOk: () => 'Everything is running smoothly.', someDown: (l) => `Heads up: ${l} ${l.includes(',') ? 'seem' : 'seems'} to be offline.`, tomorrow: 'Tomorrow starts with' },
+  default: { events: ['event', 'events'], clear: 'Nothing else on the calendar today', allOk: (n) => `All ${n} services online.`, someDown: (l) => `Offline: ${l}.`, tomorrow: 'Tomorrow:' },
+};
+function renderBriefing() {
+  const box = $('#briefing');
+  if (!box) return;
+  const v = VOICES[S.cfg.theme] || VOICES.default;
+  const name = S.cfg.appearance.greetingName;
+  const metric = S.cfg.widgets.weather.units === 'metric';
+  const now = new Date();
+  const fmtT = (d) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: !S.cfg.appearance.clock24 });
+  const sentences = [];
+
+  // Weather
+  const d = S.weather && !S.weather.error && !S.weather.needsSetup ? S.weather : null;
+  const st = S.station && !S.station.error && S.station.data && S.station.data.temp != null ? S.station : null;
+  if (d || st) {
+    let temp = d ? d.current.temp : null;
+    if (st) temp = metric ? (st.data.temp - 32) * 5 / 9 : st.data.temp;
+    const cond = d ? weatherInfo(d.current.code, d.current.isDay).label.toLowerCase() : '';
+    let w = `It's ${Math.round(temp)}°${cond ? ` and ${cond}` : ''}${name && S.cfg.theme === 'jarvis' ? `, ${name}` : ''}`;
+    if (d) {
+      const today = d.daily[0];
+      const evening = now.getHours() >= 17;
+      const day = evening ? d.daily[1] : today;
+      if (day) w += evening ? ` — tomorrow ${Math.round(day.max)}°/${Math.round(day.min)}°` : ` — high of ${Math.round(day.max)}°, low ${Math.round(day.min)}°`;
+      // Next likely precipitation in the coming 12 hours
+      const wet = d.hourly.find((h) => { const t = new Date(h.time); return t > now && t - now < 12 * 3600e3 && h.pop >= 50; });
+      if (st && st.data.rainRate > 0) w += ', and it is raining now';
+      else if (wet) {
+        const snow = [71, 73, 75, 77, 85, 86].includes(+wet.code);
+        w += `, ${snow ? 'snow' : 'rain'} likely around ${new Date(wet.time).toLocaleTimeString(undefined, { hour: 'numeric' })}`;
+      } else if (!evening && today && today.pop < 20) w += ', no rain expected';
+    }
+    sentences.push(w + '.');
+  }
+
+  // Calendar
+  const evs = (S.calendar && S.calendar.events) || [];
+  const calFailed = S.calendar && (S.calendar.errors || []).length > 0;
+  if (S.cfg.widgets.calendar.enabled && S.cfg.widgets.calendar.feeds.length && S.calendar && !(calFailed && !evs.length)) {
+    const todayKey = ymd(now);
+    const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
+    const left = evs.filter((e) => (e.allDay ? e.start <= todayKey && e.end > todayKey : ymd(new Date(e.start)) === todayKey && new Date(e.end) > now));
+    const timed = left.filter((e) => !e.allDay);
+    if (left.length) {
+      const next = timed.find((e) => new Date(e.start) > now) || timed[0];
+      const n = left.length;
+      let c = `You have ${n} ${n === 1 ? v.events[0] : v.events[1]} today`;
+      if (next) c += `; next${new Date(next.start) <= now ? ' (now)' : ''}: ${next.title} at ${fmtT(new Date(next.start))}`;
+      else c += `: ${left.map((e) => e.title).slice(0, 2).join(' and ')}`;
+      sentences.push(c + '.');
+    } else if (!calFailed) {
+      const tKey = ymd(tomorrow);
+      const first = evs.find((e) => (e.allDay ? e.start === tKey : ymd(new Date(e.start)) === tKey));
+      sentences.push(first && now.getHours() >= 15 ? `${v.clear}. ${v.tomorrow} ${first.title}${first.allDay ? '' : ` at ${fmtT(new Date(first.start))}`}.` : `${v.clear}.`);
+    }
+  }
+
+  // Services
+  const h = S.health;
+  if (h && h.total) sentences.push(h.down.length ? v.someDown(h.down.slice(0, 3).join(', ') + (h.down.length > 3 ? ` and ${h.down.length - 3} more` : '')) : v.allOk(h.total));
+
+  const text = sentences.join(' ');
+  if (box.textContent === text) return;
+  box.textContent = text;
+  box.classList.toggle('empty', !text);
+  box.classList.remove('typed'); void box.offsetWidth; box.classList.add('typed');
+}
+
 // ------------------------------------------------------------------ panels
 function panel(key, title, body) {
   return el('section', { class: `panel widget widget-${key}`, id: `w-${key}` },
@@ -371,6 +445,7 @@ function renderWeather() {
         el('span', { class: 'pop' }, x.pop >= 20 ? `${x.pop}%` : ' ')))));
   }
   box.replaceChildren(...parts.filter(Boolean));
+  renderBriefing();
 }
 
 // ---- system stats
@@ -436,6 +511,7 @@ function eventDays(ev) {
   return days;
 }
 function renderCalendar() {
+  setTimeout(renderBriefing, 0);
   const box = $('#w-calendar .cal-body');
   if (!box) return;
   const data = S.calendar || { events: [], errors: [] };
@@ -574,11 +650,12 @@ function tile(item, ctx = 'top') {
     t.style.setProperty('--jiggle-delay', `${-Math.random()}s`);
   }
   t.addEventListener('click', (e) => {
+    if (suppressClick) { e.preventDefault(); e.stopPropagation(); return; }
     if (S.editing) { e.preventDefault(); isFolder ? openFolder(item.id) : editApp(item.id); }
     else if (isFolder) { e.preventDefault(); openFolder(item.id); }
   });
   longPress(t);
-  if (S.editing) dnd(t, item, ctx);
+  if (S.editing) dnd(t, item);
   return t;
 }
 
@@ -601,13 +678,6 @@ export function renderApps() {
   grid.replaceChildren(...items.map((it) => tile(it)));
   if (S.editing) {
     grid.append(el('button', { class: 'tile add-tile', onclick: () => editApp(null) }, el('div', { class: 'tile-icon' }, svg(ICONS.plus)), el('div', { class: 'tile-text' }, el('div', { class: 'tile-label' }, 'Add app'))));
-    grid.ondragover = (e) => { if (S.drag) e.preventDefault(); };
-    grid.ondrop = (e) => {
-      if (!S.drag || e.target.closest('.tile:not(.add-tile)')) return;
-      e.preventDefault();
-      const it = removeById(S.drag.id);
-      if (it) { S.cfg.items.push(it); save(); renderApps(); refreshFolder(); }
-    };
   }
   if (!items.length && !S.editing) {
     grid.append(el('div', { class: 'empty panel' }, el('h3', {}, 'No apps yet'),
@@ -616,59 +686,122 @@ export function renderApps() {
   applyStatus();
 }
 
-// Drag & drop: drop on the edge of a tile to reorder, on its center to make/join a folder.
-function dnd(t, item, ctx) {
-  t.draggable = true;
-  t.addEventListener('dragstart', (e) => {
-    S.drag = { id: item.id, ctx };
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', item.id);
-    setTimeout(() => t.classList.add('dragging'), 0);
+// Drag & drop with pointer events (mouse, trackpad and touch alike — no native HTML5 drag).
+// Drop over another app's icon → make a folder (or join it); drop beside a tile → reorder.
+let suppressClick = false;
+function dnd(t, item) {
+  t.draggable = false;
+  t.addEventListener('dragstart', (e) => e.preventDefault()); // stop the browser dragging the link/image
+  t.addEventListener('pointerdown', (e) => {
+    if ((e.pointerType === 'mouse' && e.button !== 0) || e.target.closest('.tile-del')) return;
+    startDrag(e, t, item);
+  });
+}
+
+function startDrag(e, t, item) {
+  const sx = e.clientX, sy = e.clientY, pid = e.pointerId;
+  let ghost = null, offX = 0, offY = 0, overEl = null, zone = null;
+  const clearMarks = () => $$('.drop-before,.drop-after,.drop-merge,.folder-dropout.over').forEach((x) => x.classList.remove('drop-before', 'drop-after', 'drop-merge', 'over'));
+  const begin = () => {
+    S.drag = { id: item.id };
+    const ic = t.querySelector('.tile-icon');
+    const r = ic.getBoundingClientRect();
+    offX = sx - r.left; offY = sy - r.top;
+    const clone = ic.cloneNode(true);
+    Object.assign(clone.style, { width: `${r.width}px`, height: `${r.height}px` });
+    ghost = el('div', { class: 'apps-grid drag-ghost' }, clone);
+    document.body.append(ghost);
+    t.classList.add('dragging');
+    document.body.classList.add('is-dragging');
     $$('.folder-dropout').forEach((x) => x.classList.add('show'));
-  });
-  t.addEventListener('dragend', () => {
-    S.drag = null;
-    $$('.dragging,.drop-before,.drop-after,.drop-merge').forEach((x) => x.classList.remove('dragging', 'drop-before', 'drop-after', 'drop-merge'));
-    $$('.folder-dropout').forEach((x) => x.classList.remove('show', 'over'));
-  });
-  const zone = (e) => {
-    const r = t.getBoundingClientRect();
-    const rx = (e.clientX - r.left) / r.width;
-    const dragged = find(S.drag.id);
-    const canMerge = ctx === 'top' && dragged && dragged.item.type === 'app';
-    if (canMerge && rx > 0.25 && rx < 0.75) return 'merge';
-    return rx < 0.5 ? 'before' : 'after';
   };
-  t.addEventListener('dragover', (e) => {
-    if (!S.drag || S.drag.id === item.id) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const z = zone(e);
-    t.classList.toggle('drop-before', z === 'before');
-    t.classList.toggle('drop-after', z === 'after');
-    t.classList.toggle('drop-merge', z === 'merge');
-  });
-  t.addEventListener('dragleave', () => t.classList.remove('drop-before', 'drop-after', 'drop-merge'));
-  t.addEventListener('drop', (e) => {
-    if (!S.drag || S.drag.id === item.id) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const z = zone(e);
-    const moved = removeById(S.drag.id);
-    if (!moved) return;
-    const target = find(item.id);
-    if (z === 'merge') {
-      if (target.item.type === 'folder') target.item.items.push(moved);
-      else target.arr[target.index] = { id: newId(), type: 'folder', name: 'New Folder', items: [target.item, moved] };
-      toast(target.item.type === 'folder' ? `Moved into ${target.item.name}` : 'Folder created — click it to rename', 'ok');
+  const locate = (x, y) => {
+    clearMarks(); overEl = null; zone = null;
+    const hit = document.elementFromPoint(x, y);
+    if (!hit) return;
+    const out = hit.closest('.folder-dropout');
+    if (out) { out.classList.add('over'); zone = 'out'; return; }
+    const tt = hit.closest('.tile[data-id]');
+    if (tt) {
+      if (tt.dataset.id === item.id) return;
+      overEl = tt; zone = dropZone(tt, item, x, y);
+      tt.classList.add(`drop-${zone}`);
+      return;
+    }
+    const grid = hit.closest('.apps-grid');
+    if (grid && !hit.closest('.tile')) { overEl = grid; zone = 'end'; }
+  };
+  const move = (ev) => {
+    if (ev.pointerId !== pid) return;
+    if (!ghost) {
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 8) return;
+      begin();
+    }
+    ev.preventDefault();
+    ghost.style.transform = `translate(${ev.clientX - offX}px, ${ev.clientY - offY}px)`;
+    locate(ev.clientX, ev.clientY);
+    if (ev.clientY < 60) window.scrollBy(0, -14); else if (ev.clientY > innerHeight - 60) window.scrollBy(0, 14);
+  };
+  const end = (ev) => {
+    if (ev.pointerId !== pid) return;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    if (!ghost) return; // it was a plain click/tap
+    suppressClick = true; setTimeout(() => (suppressClick = false), 80);
+    ghost.remove();
+    t.classList.remove('dragging');
+    document.body.classList.remove('is-dragging');
+    $$('.folder-dropout').forEach((x) => x.classList.remove('show', 'over'));
+    clearMarks();
+    S.drag = null;
+    if (ev.type !== 'pointercancel') applyDrop(item.id, overEl, zone);
+  };
+  window.addEventListener('pointermove', move, { passive: false });
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+}
+
+function dropZone(tt, dragged, x, y) {
+  const target = find(tt.dataset.id);
+  const r = tt.getBoundingClientRect();
+  // Only an app can go into a folder, and folders live on the main grid (no folders inside folders)
+  if (target && !target.folder && dragged.type === 'app') {
+    const ic = tt.querySelector('.tile-icon').getBoundingClientRect();
+    const pad = Math.min(ic.width, 64) * 0.1;
+    if (x > ic.left + pad && x < ic.right - pad && y > ic.top - pad && y < ic.bottom + pad) return 'merge';
+  }
+  return x < r.left + r.width / 2 ? 'before' : 'after';
+}
+
+function applyDrop(dragId, overEl, zone) {
+  if (!zone) return;
+  const from = find(dragId);
+  if (!from) return;
+  if (zone === 'out') {
+    if (!from.folder) return;
+    const folderId = from.folder.id;
+    const it = removeById(dragId);
+    S.cfg.items.splice(S.cfg.items.findIndex((x) => x.id === folderId) + 1, 0, it);
+  } else if (zone === 'end') {
+    const it = removeById(dragId);
+    const f = overEl.classList.contains('folder-grid') && it.type === 'app' ? find(openFolderId) : null;
+    (f ? f.item.items : S.cfg.items).push(it);
+  } else {
+    const targetId = overEl.dataset.id;
+    const moved = removeById(dragId);
+    const target = find(targetId);
+    if (!target) { S.cfg.items.push(moved); }
+    else if (zone === 'merge') {
+      if (target.item.type === 'folder') { target.item.items.push(moved); toast(`Moved into ${target.item.name}`, 'ok'); }
+      else { target.arr[target.index] = { id: newId(), type: 'folder', name: 'New Folder', items: [target.item, moved] }; toast('Folder created — click it to rename', 'ok'); }
     } else {
-      const arr = moved.type === 'folder' ? S.cfg.items : target.arr;
-      const idx = arr === target.arr ? target.index + (z === 'after' ? 1 : 0) : arr.length;
+      const arr = moved.type === 'folder' && target.folder ? S.cfg.items : target.arr;
+      const idx = arr === target.arr ? target.index + (zone === 'after' ? 1 : 0) : arr.length;
       arr.splice(idx, 0, moved);
     }
-    S.drag = null;
-    save(); renderApps(); refreshFolder();
-  });
+  }
+  save(); renderApps(); refreshFolder();
 }
 
 // ------------------------------------------------------------------ folders
@@ -683,18 +816,6 @@ function openFolder(id) {
   folderModal = modal({ title: '', className: 'folder-modal', body: el('div', {}, el('div', { class: 'folder-title' }, title), el('div', { class: 'apps-grid folder-grid' }),
     S.editing ? el('div', { class: 'folder-dropout' }, 'Drop here to move out of the folder') : null),
   onClose: () => { openFolderId = null; folderModal = null; renderApps(); } });
-  const drop = $('.folder-dropout', folderModal.root);
-  if (drop) {
-    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
-    drop.ondragleave = () => drop.classList.remove('over');
-    drop.ondrop = (e) => {
-      e.preventDefault();
-      const it = removeById(S.drag.id);
-      const fi = S.cfg.items.findIndex((x) => x.id === id);
-      if (it) S.cfg.items.splice(fi + 1, 0, it);
-      save(); refreshFolder(); renderApps();
-    };
-  }
   refreshFolder();
 }
 function refreshFolder() {
@@ -843,6 +964,8 @@ function applyStatus() {
     else sb.textContent = jarvis ? `WARNING · ${down.length} SERVICE${down.length > 1 ? 'S' : ''} OFFLINE: ${down.join(', ').toUpperCase()}` : `${up}/${total} online — offline: ${down.join(', ')}`;
     sb.dataset.state = down.length ? 'down' : 'ok';
   }
+  S.health = { up, total, down };
+  renderBriefing();
 }
 
 // ------------------------------------------------------------------ timers / boot animation
@@ -850,6 +973,7 @@ function startTimers() {
   S.timers.forEach(clearInterval);
   const every = (ms, fn) => { fn(); S.timers.push(setInterval(() => { if (!document.hidden) fn(); }, ms)); };
   S.timers.push(setInterval(tickClock, 1000));
+  S.timers.push(setInterval(renderBriefing, 60e3));
   every(15 * 60e3, loadWeather);
   every(60e3, loadStation);
   every(10 * 60e3, loadCalendar);

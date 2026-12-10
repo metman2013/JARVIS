@@ -35,6 +35,7 @@ function defaultConfig(slug, name, theme) {
       title: jarvis ? 'J.A.R.V.I.S.' : (name || slug),
       subtitle: jarvis ? 'Just A Rather Very Intelligent System' : '',
       greeting: true,
+      briefing: true,
       greetingName: jarvis ? 'sir' : (name || ''),
       tileStyle: theme === 'jarvis' ? 'hex' : 'phone',
       iconSize: 64,

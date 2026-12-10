@@ -89,3 +89,4 @@
 @media (prefers-reduced-motion: reduce) { .theme-floral .decor span, .theme-floral .hero-cat * { animation: none !important; } }
 .theme-floral .profile-btn { border: 3px solid #fff; box-shadow: 0 4px 12px rgba(214, 120, 160, .25); }
 .theme-floral .profile-menu { background: #fffafc; border-radius: 20px; }
+.theme-floral .briefing { color: #6e5573; font-weight: 600; background: rgba(255, 255, 255, .6); border: 2px solid #fff; border-radius: 22px; padding: 10px 20px; margin-top: -8px; width: fit-content; box-shadow: 0 8px 20px rgba(214, 120, 160, .12); }

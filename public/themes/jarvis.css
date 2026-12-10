@@ -137,3 +137,9 @@
 .theme-jarvis .profile-btn { border-color: rgba(0, 229, 255, .45); box-shadow: 0 0 12px rgba(0, 229, 255, .35); }
 .theme-jarvis .profile-menu { border-radius: 2px; background: rgba(2, 16, 27, .97); }
 .theme-jarvis .pm-item { border-radius: 2px; }
+.theme-jarvis .briefing { font-family: var(--font); font-weight: 500; font-size: 15.5px; letter-spacing: .04em; color: #bff8ff; text-shadow: 0 0 8px rgba(0, 229, 255, .35);
+  padding: 10px 22px; margin-top: -6px; border-top: 1px solid rgba(0, 229, 255, .18); border-bottom: 1px solid rgba(0, 229, 255, .18);
+  background: linear-gradient(90deg, transparent, rgba(0, 229, 255, .06), transparent); }
+.theme-jarvis .briefing::before { content: '› '; color: var(--accent-2); }
+.theme-jarvis .briefing.typed { animation: jv-type 1.4s steps(40) both; }
+@keyframes jv-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
