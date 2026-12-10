@@ -262,19 +262,19 @@ a.dk:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .modal-wrap, .drawer-wrap { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.45); display: grid; place-items: center; opacity: 0; transition: opacity .2s; padding: 16px; backdrop-filter: blur(4px); }
 .modal-wrap.open, .drawer-wrap.open { opacity: 1; }
 .modal-wrap:not(.open), .drawer-wrap:not(.open) { pointer-events: none; } /* a closing overlay must never swallow clicks */
-.modal { width: min(560px, 96vw); max-height: 92vh; display: flex; flex-direction: column; background: var(--bg-2); transform: translateY(12px) scale(.98); transition: transform .2s; }
+.modal { width: min(560px, 96vw); max-height: 92vh; max-height: 92dvh; display: flex; flex-direction: column; background: var(--bg-2); transform: translateY(12px) scale(.98); transition: transform .2s; }
 .modal-wrap.open .modal { transform: none; }
 .modal.small { width: min(400px, 96vw); }
 .modal-h { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 8px; gap: 10px; }
 .modal-h h2 { margin: 0; font-size: 18px; font-family: var(--font-display); }
-.modal-b { padding: 8px 18px 16px; overflow: auto; }
+.modal-b { padding: 8px 18px 16px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .modal-b > input { width: 100%; }
 .modal-f { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--panel-border); }
 .modal-f .left { margin-right: auto; }
-.drawer-wrap { place-items: stretch end; padding: 0; }
-.drawer { width: min(560px, 100vw); height: 100%; border-radius: 0; display: flex; flex-direction: column; background: var(--bg-2); transform: translateX(30px); transition: transform .25s; border-width: 0 0 0 1px; }
+.drawer-wrap { place-items: stretch end; grid-template-rows: 100%; padding: 0; }
+.drawer { width: min(560px, 100vw); height: 100vh; height: 100dvh; max-height: 100dvh; min-height: 0; overflow: hidden; border-radius: 0; display: flex; flex-direction: column; background: var(--bg-2); transform: translateX(30px); transition: transform .25s; border-width: 0 0 0 1px; }
 .drawer-wrap.open .drawer { transform: none; }
-.drawer-b { flex: 1; overflow: auto; padding: 4px 20px 40px; }
+.drawer-b { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 4px 20px 40px; }
 .tabs { display: flex; gap: 4px; padding: 4px 16px 0; border-bottom: 1px solid var(--panel-border); overflow-x: auto; flex: none; }
 .tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 10px; cursor: pointer; color: var(--muted); font-weight: 600; font-size: 13.5px; white-space: nowrap; }
 .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
