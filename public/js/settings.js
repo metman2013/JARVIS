@@ -80,7 +80,27 @@ function look() {
   drawBgs();
   const urlIn = el('input', { placeholder: 'https://… image URL' });
 
+  const nameIn = el('input', { value: S.cfg.name || '', placeholder: 'Adam' });
+  const slugIn = el('input', { value: S.slug, placeholder: 'adam' });
+  const saveName = () => {
+    const v = nameIn.value.trim();
+    if (!v || v === S.cfg.name) return;
+    if (a.title === S.cfg.name) a.title = v; // the title was just the old name: keep them in step
+    S.cfg.name = v; save(); render(); drawTab(); toast('Name saved', 'ok');
+  };
+  const saveSlug = async () => {
+    const v = slugIn.value.trim().toLowerCase();
+    if (!v || v === S.slug) return;
+    if (!(await confirmBox(`Move this page from ${location.host}/${S.slug} to ${location.host}/${v}? Old bookmarks and links to /${S.slug} will stop working.`, 'Change address'))) return;
+    try { await api('POST', `/api/users/${S.slug}/rename`, { slug: v }); location.href = `/${v}`; } catch (e) { toast(e.message, 'error'); }
+  };
+  nameIn.addEventListener('keydown', (e) => e.key === 'Enter' && saveName());
+  slugIn.addEventListener('keydown', (e) => e.key === 'Enter' && saveSlug());
+
   return el('div', {},
+    section('This page',
+      field('Name', el('div', { class: 'inline' }, nameIn, el('button', { class: 'btn small', onclick: saveName }, 'Save')), 'Shown on the profile picker and your avatar.'),
+      field('Address', el('div', { class: 'inline' }, el('span', { class: 'muted small' }, `${location.host}/`), slugIn, el('button', { class: 'btn small', onclick: saveSlug }, 'Change')), 'Lowercase letters, numbers and dashes.')),
     section('Theme', el('div', { class: 'theme-cards' }, themes.map((t) => {
       const [name, desc, sw] = THEME_INFO[t] || [t, 'Custom theme', ['#222', '#888', '#bbb']];
       return el('button', { class: `theme-card${S.cfg.theme === t ? ' on' : ''}`, onclick: () => { S.cfg.theme = t; save(); render(); drawTab(); } },
@@ -410,7 +430,7 @@ function pages() {
         const ns = prompt(`New address for ${u.name} (letters, numbers, dashes):`, u.slug);
         if (!ns || ns === u.slug) return;
         try { await api('POST', `/api/users/${u.slug}/rename`, { slug: ns }); if (u.slug === S.slug) location.href = `/${ns}`; else draw(); } catch (e) { toast(e.message, 'error'); }
-      } }, 'Rename'),
+      } }, 'Change address'),
       el('button', { class: 'btn small danger', onclick: async () => {
         if (!(await confirmBox(`Delete the page “${u.name}” (/${u.slug}) and all its pictures?`))) return;
         await api('DELETE', `/api/users/${u.slug}`);

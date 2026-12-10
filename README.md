@@ -70,7 +70,8 @@ Each page is a path on that domain, for example `home.koeble.dev/me` and `home.k
 
 1. Open `http://SERVER/me`. A **Lock Me's page** box asks for a password, typed twice. Turn on **Private** if the page should need the password even to view it.
 2. Your boss opens `http://SERVER/boss` and does the same with their own password.
-3. Later, use the **🔒** button at the top of a page to log in. Change the password under Settings → Account.
+3. To rename a page (say `/me` to `/adam`), open Settings → Look → **This page**. Change the **Name** (shown on the picker and avatar) and the **Address** (the URL).
+4. Later, use the **🔒** button at the top of a page to log in. Change the password under Settings → Account.
 
 Do steps 1 and 2 right away. Until a page has a password, anyone who can reach the server can change it. **Not now** closes the box, and it comes back on the next visit.
 

@@ -118,9 +118,14 @@ app.post('/api/users', requireAdmin, (req, res) => {
 const requireOwnerIfLocked = (req, res, next) => (!req.user.passwordHash || auth.canEdit(req, req.user)
   ? next() : res.status(401).json({ error: `“${req.user.name || req.user.slug}” has its own password: log in to that page first` }));
 app.delete('/api/users/:slug', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => res.json({ ok: store.deleteUser(req.user.slug) }));
-app.post('/api/users/:slug/rename', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => {
-  const nu = store.renameUser(req.user.slug, String(req.body.slug || '').toLowerCase().trim());
-  if (!nu) return res.status(400).json({ error: 'Invalid or taken name' });
+// Change a page's address. Anyone who can edit the page may (its owner, or the admin).
+app.post('/api/users/:slug/rename', loadUser, requireEdit, (req, res) => {
+  const oldSlug = req.user.slug;
+  const nu = store.renameUser(oldSlug, String(req.body.slug || '').toLowerCase().trim());
+  if (!nu) return res.status(400).json({ error: 'That address is invalid or already taken (use lowercase letters, numbers or dashes)' });
+  // Keep whoever was logged in to the page logged in at its new address
+  const s = auth.getSession(req);
+  if (s.users.includes(oldSlug)) auth.setSession(req, res, { ...s, users: s.users.map((x) => (x === oldSlug ? nu.slug : x)) });
   res.json(publicUser(nu));
 });
 
