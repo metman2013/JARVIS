@@ -277,6 +277,10 @@ function statusSection() {
     const rows = [];
     for (const app of allAppObjs()) {
       const r = st[app.id] || {};
+      if (r.kind === 'link') {
+        rows.push({ down: false, checked: false, node: el('div', { class: 'status-row' }, el('i'), el('div', { class: 'grow' }, el('b', {}, app.name), el('div', { class: 'muted small' }, app.url || '')), el('div', { class: 'why muted' }, app.kind === 'link' ? 'website — not checked' : 'website (detected) — not checked')) });
+        continue;
+      }
       const checked = 'up' in r || r.container;
       const down = r.container ? r.container.state !== 'running' : ('up' in r && !r.up);
       const why = r.container
@@ -285,7 +289,7 @@ function statusSection() {
       rows.push({ down, checked, node: el('div', { class: `status-row ${checked ? (down ? 'down' : 'up') : ''}` },
         el('i'), el('div', { class: 'grow' }, el('b', {}, app.name), el('div', { class: 'muted small' }, app.url || '')),
         el('div', { class: 'why' }, why,
-          app.ping !== false && 'up' in r ? el('button', { class: 'btn small', style: { marginLeft: '8px' }, onclick: (e) => { app.ping = false; save(); e.currentTarget.replaceWith(document.createTextNode(' · check turned off')); } }, 'Stop checking') : null)) });
+          'up' in r ? el('button', { class: 'btn small', style: { marginLeft: '8px' }, title: 'Treat this as a website: no status dot', onclick: (e) => { app.kind = 'link'; app.ping = false; save(); e.currentTarget.replaceWith(document.createTextNode(' · now a website')); } }, 'It’s a website') : null)) });
     }
     rows.sort((x, y) => y.down - x.down);
     const n = rows.filter((r) => r.down).length;

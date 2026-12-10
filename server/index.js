@@ -12,7 +12,7 @@ const weather = require('./weather');
 const calendar = require('./calendar');
 const icons = require('./icons');
 const heimdall = require('./heimdall');
-const { request, cached } = require('./net');
+const { request, cached, isOverridden } = require('./net');
 const pkg = require('../package.json');
 
 const PORT = +process.env.PORT || 80;
@@ -249,6 +249,25 @@ async function checkUrl(url) {
   }
 }
 const ping = (url, fresh) => (fresh ? checkUrl(url) : pingCache(url, () => checkUrl(url)));
+// App (self-hosted: gets an online dot) or website (just a link: never checked)?
+// An explicit choice wins; when unset, anything on the home network counts as an app.
+function isHomeHost(url) {
+  let h;
+  try { h = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return false; }
+  if (!h.includes('.') || h === 'localhost') return true;
+  if (/\.(local|lan|home|internal|localdomain|home\.arpa|ts\.net)$/.test(h)) return true;
+  if (isOverridden(h)) return true;
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (m) { const a = +m[1], b = +m[2]; return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127); }
+  return /^(fd|fc|fe80)/.test(h);
+}
+function kindOf(a) {
+  if (a.kind === 'link' || a.kind === 'app') return a.kind;
+  if (a.ping === false) return 'link';
+  if (a.container) return 'app';
+  return isHomeHost(a.url) ? 'app' : 'auto';
+}
+
 // Match an app to a container by name/title/image when it isn't linked explicitly.
 const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 function matchContainer(app, containers) {
@@ -281,13 +300,18 @@ app.get('/api/u/:slug/status', loadUser, requireView, wrap(async (req, res) => {
   try { containers = await docker.listContainers(); } catch {}
   await Promise.all(apps.map(async (a) => {
     const s = {};
-    const c = containers ? matchContainer(a, containers) : null;
+    let kind = kindOf(a);
+    const c = kind !== 'link' && containers ? matchContainer(a, containers) : null;
+    // Unset and not on the home network: a public website, unless a container matches it.
+    if (kind === 'auto') kind = c ? 'app' : 'link';
+    s.kind = kind;
+    if (kind === 'link') { out[a.id] = s; return; }
     if (c) {
       // A known container decides the status; no web request needed.
       s.container = { name: c.name, state: c.state, status: c.status, health: c.health, auto: !a.container };
     } else if (a.container && containers) {
       s.container = { name: a.container, state: 'missing' };
-    } else if (a.ping !== false && /^https?:\/\//.test(a.url || '')) {
+    } else if (/^https?:\/\//.test(a.url || '')) {
       Object.assign(s, await ping(a.url, fresh));
     }
     out[a.id] = s;

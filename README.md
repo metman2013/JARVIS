@@ -66,7 +66,7 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
 
 ## Using it
 
-- **✎ (pencil)** turns on edit mode: add apps or folders, drag to arrange, click a tile to edit it, or click **×** to delete it.
+- **✎ (pencil)** turns on edit mode, and so does holding any tile. In edit mode you can add apps or folders, drag to arrange, click a tile to edit it, or click **×** to delete it. To finish, click any empty spot, press **Esc**, or click ✓.
 - **Icons**: type `di:<name>` to use dashboard-icons (for example `di:sonarr`), paste a URL, upload a file, use **Find icon**, or use **Use site icon**. **Save locally** downloads the icon so it works offline.
 - **⚙ Settings**
   - **Look**: theme, icon style and size, title, greeting, background pictures, custom CSS.
@@ -75,8 +75,9 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
   - **Pages** (admin): add, rename or delete pages, or copy one page's apps to a new page.
 - **Calendar**: in Google Calendar, go to Settings → your calendar → **Integrate calendar** → **Secret address in iCal format** (it ends in `/private-…/basic.ics`). The "Public address" gives HTTP 401 unless the calendar is public.
 - **Ambient Weather station**: Settings → Widgets → **Personal weather station**. Paste the API key and Application key from ambientweather.net → Account → API Keys. Live readings (temperature, wind and gust, rain, pressure, UV, indoor) replace the current conditions. The forecast still comes from Open-Meteo. The keys are never sent to people viewing the page without edit rights.
+- **App or website**: each link has a **Type** in its editor. **Apps** (self-hosted) get a green or red dot. **Websites** (Gemini, Gmail…) are never checked. Links left on **Automatic** count as apps when they point to your home network: LAN or Tailscale IPs, `.local`/`.lan`/`.ts.net` names, your `HOST_OVERRIDES` domains, or a matching container. Everything else counts as a website.
 - **Status dots**: apps that match a Docker container (chosen in the app editor, or matched automatically by name or image) show the container's state. Other apps are checked over the web from inside the container.
-- **Red status dots on apps that work**: the web check runs from inside the container. Settings → Apps & Docker → **Check all apps now** shows the reason for each one. Common fixes are: use the LAN IP instead of a Tailscale or MagicDNS name, set `network_mode: host`, or turn the check off for that app.
+- **Red status dots on apps that work**: the web check runs from inside the container. Settings → Apps & Docker → **Check all apps now** shows the reason for each one. Common fixes are: use the LAN IP instead of a Tailscale or MagicDNS name, set `network_mode: host`, or mark the link as a website.
 - **Container labels** (optional) override the guesses: `jarvis.name`, `jarvis.url`, `jarvis.icon`. Homepage-style `homepage.name`, `homepage.href` and `homepage.icon` labels also work.
 
 ## Development

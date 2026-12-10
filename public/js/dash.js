@@ -175,6 +175,17 @@ function toggleEdit() {
   render();
 }
 
+// While editing, a click on empty space (anything that isn't a tile or a control) or Esc means "done".
+const INTERACTIVE = '.tile, button, a, input, select, textarea, label, .topbar, .widget, .modal-wrap, .drawer-wrap, .profile-menu, .toast, .drag-ghost';
+document.addEventListener('click', (e) => {
+  if (!S.editing || suppressClick || document.querySelector('.modal-wrap.open, .drawer-wrap.open')) return;
+  if (e.target.closest(INTERACTIVE)) return;
+  toggleEdit();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && S.editing && !document.querySelector('.modal-wrap.open, .drawer-wrap.open')) toggleEdit();
+});
+
 // ------------------------------------------------------------------ search
 const ENGINES = {
   google: 'https://www.google.com/search?q=', ddg: 'https://duckduckgo.com/?q=', bing: 'https://www.bing.com/search?q=',
@@ -914,7 +925,10 @@ export async function editApp(id, intoFolder = null) {
       }
     }), 'A running container shows as online. “Automatic” picks a container whose name matches this app.') : null,
     el('div', { class: 'grid2' },
-      toggle('Online status check', a.ping !== false, (v) => (a.ping = v)),
+      field('Type', select([['', 'Automatic — detect'], ['app', 'App — show online / offline'], ['link', 'Website — no status dot']], a.kind || (a.ping === false ? 'link' : ''), (v) => {
+        if (v) a.kind = v; else delete a.kind;
+        a.ping = v !== 'link';
+      }), 'Apps you host get a green / red dot. Websites (Gemini, Gmail…) never do. Automatic treats home-network addresses as apps and anything else as a website.'),
       field('Open in', select([['', 'Default'], ['new', 'New tab'], ['same', 'Same tab']], a.newTab === true ? 'new' : a.newTab === false ? 'same' : '', (v) => { if (v === '') delete a.newTab; else a.newTab = v === 'new'; }))));
   drawPreview();
 
@@ -929,6 +943,7 @@ export async function editApp(id, intoFolder = null) {
     } else if (existing && !existing.folder) S.cfg.items.splice(existing.index, 0, a);
     else S.cfg.items.push(a);
     save(); renderApps(); refreshFolder(); m.close();
+    setTimeout(loadStatus, 1500);
   };
   const m = modal({
     title: existing ? `Edit ${a.name}` : 'Add app', body,
