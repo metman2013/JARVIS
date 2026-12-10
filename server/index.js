@@ -58,6 +58,16 @@ const requireAnyEditor = (req, res, next) => {
   res.status(401).json({ error: 'login required' });
 };
 const publicUser = (u) => { const { passwordHash, ...rest } = u; return { ...rest, hasPassword: !!passwordHash }; };
+// Viewers who can't edit never receive API keys stored in the page.
+function forViewer(req, u) {
+  const out = publicUser(u);
+  if (!auth.canEdit(req, u)) {
+    out.widgets = JSON.parse(JSON.stringify(out.widgets));
+    const st = out.widgets.weather.station;
+    if (st) { st.apiKey = st.apiKey ? '•' : ''; st.appKey = st.appKey ? '•' : ''; }
+  }
+  return out;
+}
 const themeList = () => {
   const names = new Set();
   for (const dir of [path.join(PUBLIC, 'themes'), store.DIRS.themes]) {
@@ -75,6 +85,8 @@ app.get('/api/info', (req, res) => {
     hostIp: HOST_IP,
     adminConfigured: auth.adminConfigured(),
     isAdmin: auth.isAdmin(req),
+    trusted: auth.trusted(req),
+    clientIp: auth.clientIp(req),
     users: store.listUsers().map((u) => ({ slug: u.slug, name: u.name, theme: u.theme, private: u.private, title: u.appearance.title })),
   });
 });
@@ -120,7 +132,7 @@ app.get('/api/u/:slug/me', loadUser, (req, res) => {
     theme: req.user.theme,
   });
 });
-app.get('/api/u/:slug', loadUser, requireView, (req, res) => res.json(publicUser(req.user)));
+app.get('/api/u/:slug', loadUser, requireView, (req, res) => res.json(forViewer(req, req.user)));
 
 const ALLOWED_KEYS = ['name', 'theme', 'private', 'appearance', 'widgets', 'items'];
 app.put('/api/u/:slug', loadUser, requireEdit, (req, res) => {
@@ -128,6 +140,9 @@ app.put('/api/u/:slug', loadUser, requireEdit, (req, res) => {
   const next = { ...req.user };
   for (const k of ALLOWED_KEYS) if (body[k] !== undefined) next[k] = body[k];
   if (!Array.isArray(next.items)) return res.status(400).json({ error: 'items must be an array' });
+  // Never overwrite stored API keys with the masked placeholder a viewer receives
+  const oldSt = req.user.widgets.weather.station || {}, newSt = next.widgets && next.widgets.weather && next.widgets.weather.station;
+  if (newSt) for (const k of ['apiKey', 'appKey']) if (newSt[k] === '•') newSt[k] = oldSt[k] || '';
   next.slug = req.user.slug;
   next.passwordHash = req.user.passwordHash;
   next.updatedAt = new Date().toISOString();
@@ -187,6 +202,11 @@ app.get('/api/weather', wrap(async (req, res) => {
   if (!isFinite(lat) || !isFinite(lon)) return res.status(400).json({ error: 'lat/lon required' });
   res.json(await weather.forecast(lat, lon, units));
 }));
+app.get('/api/u/:slug/station', loadUser, requireView, wrap(async (req, res) => {
+  const st = req.user.widgets.weather.station || {};
+  if (!st.enabled) return res.json({ enabled: false });
+  try { res.json({ enabled: true, ...(await weather.ambient(st)) }); } catch (e) { res.json({ enabled: true, error: e.message }); }
+}));
 app.get('/api/geocode', wrap(async (req, res) => res.json(await weather.geocode(String(req.query.q || '').slice(0, 100)))));
 
 app.get('/api/u/:slug/stats', loadUser, requireView, (req, res) => {
@@ -207,28 +227,37 @@ app.get('/api/docker/containers', requireAnyEditor, wrap(async (req, res) => {
 
 // Status for each app: HTTP reachability (pinged from the server, so LAN addresses work) + linked container state
 const pingCache = cached(45 * 1000);
-async function ping(url) {
-  return pingCache(url, async () => {
-    try {
-      let r = await request(url, { method: 'HEAD', timeout: 5000 });
-      if (r.status === 405 || r.status === 501) r = await request(url, { timeout: 5000, maxBytes: 2e5 });
-      return { up: r.status < 500, code: r.status, ms: r.ms };
-    } catch (e) {
-      return { up: false, error: e.message };
-    }
-  });
+// Any HTTP answer (even 401/403/404) means the service is up; only no answer or 5xx counts as down.
+async function checkUrl(url) {
+  let first;
+  try {
+    const r = await request(url, { method: 'HEAD', timeout: 6000 });
+    if (r.status < 400) return { up: true, code: r.status, ms: r.ms };
+    first = { up: r.status < 500, code: r.status, ms: r.ms };
+  } catch (e) {
+    first = { up: false, error: e.message };
+  }
+  // Some apps reject or hang on HEAD — try a normal GET before calling it down.
+  try {
+    const r = await request(url, { timeout: 8000, maxBytes: 2e5 });
+    return { up: r.status < 500, code: r.status, ms: r.ms };
+  } catch (e) {
+    return first.code ? first : { up: false, error: e.message };
+  }
 }
+const ping = (url, fresh) => (fresh ? checkUrl(url) : pingCache(url, () => checkUrl(url)));
 app.get('/api/u/:slug/status', loadUser, requireView, wrap(async (req, res) => {
   const apps = [];
   for (const it of req.user.items) {
     if (it.type === 'folder') apps.push(...(it.items || [])); else apps.push(it);
   }
   const out = {};
+  const fresh = req.query.fresh === '1' && auth.canEdit(req, req.user);
   let containers = null;
   if (apps.some((a) => a.container)) { try { containers = await docker.listContainers(); } catch {} }
   await Promise.all(apps.map(async (a) => {
     const s = {};
-    if (a.ping !== false && /^https?:\/\//.test(a.url || '')) Object.assign(s, await ping(a.url));
+    if (a.ping !== false && /^https?:\/\//.test(a.url || '')) Object.assign(s, await ping(a.url, fresh));
     if (a.container && containers) {
       const c = containers.find((x) => x.name === a.container);
       s.container = c ? { state: c.state, status: c.status, health: c.health } : { state: 'missing' };

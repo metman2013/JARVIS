@@ -132,13 +132,38 @@ function topbar() {
       canEdit ? el('button', { class: `icon-btn${S.editing ? ' active' : ''}`, title: S.editing ? 'Done editing' : 'Edit dashboard', onclick: toggleEdit }, svg(S.editing ? ICONS.check : ICONS.edit)) : null,
       canEdit ? el('button', { class: 'icon-btn', title: 'Settings', onclick: () => openSettings() }, svg(ICONS.gear)) : null,
       !canEdit ? el('button', { class: 'icon-btn', title: 'Log in to edit', onclick: loginModal }, svg(ICONS.lock)) : null,
-      el('a', { class: 'icon-btn', href: '/', title: 'All pages' }, svg(ICONS.grid))));
+      profileButton()));
+}
+
+// ---- profile switcher: avatar of the current page, opens a menu of all pages
+const initial = (u) => (u.name || u.slug || '?').trim().slice(0, 1).toUpperCase();
+const avatar = (u, cls = '') => el('span', { class: `pav t-${u.theme} ${cls}` }, initial(u));
+function profileButton() {
+  const me = { name: S.cfg.name, slug, theme: S.cfg.theme };
+  const btn = el('button', { class: 'profile-btn', title: `${S.cfg.name} — switch profile`, 'aria-haspopup': 'menu' }, avatar(me));
+  btn.addEventListener('click', (e) => { e.stopPropagation(); toggleProfileMenu(btn); });
+  return el('div', { class: 'profile-wrap' }, btn);
+}
+function toggleProfileMenu(btn) {
+  const existing = $('.profile-menu');
+  if (existing) { existing.remove(); return; }
+  const users = (S.info && S.info.users) || [];
+  const menu = el('div', { class: 'profile-menu panel', role: 'menu' },
+    el('div', { class: 'pm-h muted small' }, 'Switch profile'),
+    users.map((u) => el('a', { class: `pm-item${u.slug === slug ? ' current' : ''}`, href: `/${u.slug}`, role: 'menuitem' },
+      avatar(u, 'small'), el('span', { class: 'grow' }, el('b', {}, u.name), el('span', { class: 'muted small' }, ` /${u.slug}`)),
+      u.private ? svg(ICONS.lock) : null, u.slug === slug ? svg(ICONS.check) : null)),
+    el('a', { class: 'pm-item pm-all', href: '/' }, svg(ICONS.grid), el('span', {}, 'All profiles')));
+  btn.parentElement.append(menu);
+  const off = (e) => { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('click', off); document.removeEventListener('keydown', esc); } };
+  const esc = (e) => { if (e.key === 'Escape') off({ target: document.body }); };
+  setTimeout(() => { document.addEventListener('click', off); document.addEventListener('keydown', esc); }, 0);
 }
 
 export function loginModal() {
   const pw = el('input', { type: 'password', placeholder: S.me.hasPassword ? 'Page or admin password' : 'Admin password', autocomplete: 'current-password' });
   const go = async () => {
-    try { await api('POST', '/api/login', { slug, password: pw.value }); m.close(); S.me = await api('GET', `/api/u/${slug}/me`); render(); toast('Unlocked', 'ok'); } catch (e) { toast(e.message, 'error'); pw.select(); }
+    try { await api('POST', '/api/login', { slug, password: pw.value }); m.close(); S.me = await api('GET', `/api/u/${slug}/me`); S.cfg = await api('GET', `/api/u/${slug}`); render(); toast('Unlocked', 'ok'); } catch (e) { toast(e.message, 'error'); pw.select(); }
   };
   pw.addEventListener('keydown', (e) => e.key === 'Enter' && go());
   const m = modal({ title: 'Log in to edit', className: 'small', body: [pw], actions: [el('button', { class: 'btn primary', onclick: go }, 'Log in')] });
@@ -256,38 +281,96 @@ function weatherBody() { return el('div', { class: 'wx-body' }, loadingNode()); 
 async function loadWeather() {
   const w = S.cfg.widgets.weather;
   if (!w.enabled) return;
+  // No forecast location yet but a station with coordinates: use the station's location.
+  if ((w.lat == null || w.lon == null) && S.station && S.station.coords) {
+    Object.assign(w, { lat: S.station.coords.lat, lon: S.station.coords.lon, name: w.name || S.station.name });
+    if (S.me.canEdit) save();
+  }
   if (w.lat == null || w.lon == null) { S.weather = { needsSetup: true }; return renderWeather(); }
   try { S.weather = await api('GET', `/api/weather?lat=${w.lat}&lon=${w.lon}&units=${w.units}`); } catch (e) { S.weather = { error: e.message }; }
   renderWeather();
 }
+async function loadStation() {
+  const w = S.cfg.widgets.weather;
+  if (!w.enabled || !(w.station && w.station.enabled)) { S.station = null; return; }
+  const first = !S.station;
+  try { S.station = await api('GET', `/api/u/${slug}/station`); } catch (e) { S.station = { error: e.message }; }
+  renderWeather();
+  if (first && S.station && S.station.coords && (w.lat == null || w.lon == null)) loadWeather();
+}
+
+// Ambient Weather reports imperial; convert when the page uses metric.
+function stationUnits(metric) {
+  const r = (v, n = 0) => (v == null ? '–' : (+v).toFixed(n));
+  return metric
+    ? { t: (f) => (f == null ? null : (f - 32) * 5 / 9), sp: (m) => r(m == null ? null : m * 1.609), spU: 'km/h', rain: (i) => `${r(i == null ? null : i * 25.4, 1)} mm`, pres: (i) => `${r(i == null ? null : i * 33.8639)} hPa` }
+    : { t: (f) => f, sp: (m) => r(m), spU: 'mph', rain: (i) => `${r(i, 2)}″`, pres: (i) => `${r(i, 2)} inHg` };
+}
+const compass = (deg) => (deg == null ? '' : ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'][Math.round(deg / 22.5) % 16]);
+const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+
 function renderWeather() {
   const box = $('#w-weather .wx-body');
   if (!box) return;
-  const d = S.weather, w = S.cfg.widgets.weather;
-  $('#w-weather .panel-x').textContent = w.name ? w.name.split(',')[0] : '';
-  if (!d) return box.replaceChildren(loadingNode());
-  if (d.needsSetup) return box.replaceChildren(el('div', { class: 'muted small pad' }, 'Set your location in Settings → Widgets.'));
-  if (d.error) return box.replaceChildren(el('div', { class: 'muted small pad' }, `Weather unavailable: ${d.error}`));
-  const u = d.units === 'metric' ? { t: '°C', s: 'km/h' } : { t: '°F', s: 'mph' };
-  const c = d.current, info = weatherInfo(c.code, c.isDay);
-  const day = (iso) => new Date(iso + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' });
-  const hrs = d.hourly.filter((h) => new Date(h.time) >= new Date(Date.now() - 3600e3)).filter((_, i) => i % 3 === 0).slice(0, 6);
-  box.replaceChildren(
-    el('div', { class: 'wx-now' },
-      el('div', { class: 'wx-icon' }, svg(info.svg)),
-      el('div', { class: 'wx-temp' }, `${Math.round(c.temp)}°`),
+  const d = S.weather, w = S.cfg.widgets.weather, st = S.station;
+  const live = st && !st.error && st.data && st.data.temp != null ? st : null;
+  $('#w-weather .panel-x').textContent = live ? st.name : w.name ? w.name.split(',')[0] : '';
+  const parts = [];
+  const metric = w.units === 'metric';
+  const speedU = metric ? 'km/h' : 'mph';
+  const c = d && d.current;
+  const info = c ? weatherInfo(c.code, c.isDay) : null;
+  const round = (v) => (v == null ? '–' : Math.round(v));
+
+  if (live) {
+    const U = stationUnits(metric), x = live.data;
+    const raining = x.rainRate > 0;
+    const label = raining ? 'Raining' : info ? info.label : 'Live';
+    const icon = raining ? weatherInfo(61, true) : info;
+    parts.push(el('div', { class: 'wx-now' },
+      el('div', { class: 'wx-icon' }, icon ? svg(icon.svg) : null),
+      el('div', { class: 'wx-temp' }, `${round(U.t(x.temp))}°`),
       el('div', { class: 'wx-meta' },
-        el('div', { class: 'wx-label' }, info.label),
-        el('div', { class: 'muted small' }, `Feels ${Math.round(c.feels)}° · ${c.humidity}% hum`),
-        el('div', { class: 'muted small' }, `Wind ${Math.round(c.wind)} ${u.s} · H ${Math.round(d.daily[0].max)}° L ${Math.round(d.daily[0].min)}°`))),
-    el('div', { class: 'wx-hours' }, hrs.map((h) => el('div', { class: 'wx-h' },
-      el('span', { class: 'muted small' }, new Date(h.time).toLocaleTimeString(undefined, { hour: 'numeric' })),
-      svg(weatherInfo(h.code, h.isDay).svg), el('span', {}, `${Math.round(h.temp)}°`),
-      h.pop >= 20 ? el('span', { class: 'pop' }, `${h.pop}%`) : el('span', { class: 'pop' }, ' ')))),
-    el('div', { class: 'wx-days' }, d.daily.slice(1, 6).map((x) => el('div', { class: 'wx-d' },
-      el('span', { class: 'wx-dn' }, day(x.date)), svg(weatherInfo(x.code, true).svg),
-      el('span', { class: 'wx-hl' }, el('b', {}, `${Math.round(x.max)}°`), ` ${Math.round(x.min)}°`),
-      x.pop >= 20 ? el('span', { class: 'pop' }, `${x.pop}%`) : el('span', { class: 'pop' }, ' ')))));
+        el('div', { class: 'wx-label' }, label, el('span', { class: 'wx-live', title: live.updated ? `Updated ${new Date(live.updated).toLocaleTimeString()}` : '' }, 'LIVE')),
+        el('div', { class: 'muted small' }, `Feels ${round(U.t(x.feels))}° · ${round(x.humidity)}% humidity`),
+        d && d.daily ? el('div', { class: 'muted small' }, `H ${Math.round(d.daily[0].max)}° L ${Math.round(d.daily[0].min)}°`) : null)),
+    el('div', { class: 'wx-station' },
+      el('div', {}, el('span', { class: 'muted' }, 'Wind'), el('b', {}, `${U.sp(x.wind)} ${U.spU}`), el('small', { class: 'muted' }, `${compass(x.windDir)} · gust ${U.sp(x.gust)}`)),
+      el('div', {}, el('span', { class: 'muted' }, 'Rain today'), el('b', {}, U.rain(x.rainDay)), el('small', { class: 'muted' }, x.rainRate > 0 ? `${U.rain(x.rainRate)}/h` : x.lastRain ? `last ${ago(new Date(x.lastRain))}` : '')),
+      el('div', {}, el('span', { class: 'muted' }, 'Pressure'), el('b', {}, U.pres(x.pressure).split(' ')[0]), el('small', { class: 'muted' }, `${U.pres(x.pressure).split(' ')[1]} · dew ${round(U.t(x.dewPoint))}°`)),
+      el('div', {}, el('span', { class: 'muted' }, 'UV · Solar'), el('b', {}, `${x.uv ?? '–'}`), el('small', { class: 'muted' }, x.solar != null ? `${Math.round(x.solar)} W/m²` : '')),
+      w.station.showIndoor && x.tempIn != null ? el('div', {}, el('span', { class: 'muted' }, 'Indoor'), el('b', {}, `${round(U.t(x.tempIn))}°`), el('small', { class: 'muted' }, x.humidityIn != null ? `${x.humidityIn}% hum` : '')) : null,
+      el('div', {}, el('span', { class: 'muted' }, 'Updated'), el('b', {}, live.updated ? ago(live.updated) : '–'), el('small', {}, ''))));
+  } else if (st && st.error && S.me.canEdit) {
+    parts.push(el('div', { class: 'err small' }, `Station: ${st.error}`));
+  }
+
+  if (!d) parts.push(live ? null : loadingNode());
+  else if (d.needsSetup) parts.push(live ? null : el('div', { class: 'muted small pad' }, 'Set your location in Settings → Widgets.'));
+  else if (d.error) parts.push(el('div', { class: 'muted small pad' }, `Forecast unavailable: ${d.error}`));
+  else {
+    const day = (iso) => new Date(iso + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' });
+    const hrs = d.hourly.filter((h) => new Date(h.time) >= new Date(Date.now() - 3600e3)).filter((_, i) => i % 3 === 0).slice(0, 6);
+    if (!live) {
+      parts.push(el('div', { class: 'wx-now' },
+        el('div', { class: 'wx-icon' }, svg(info.svg)),
+        el('div', { class: 'wx-temp' }, `${Math.round(c.temp)}°`),
+        el('div', { class: 'wx-meta' },
+          el('div', { class: 'wx-label' }, info.label),
+          el('div', { class: 'muted small' }, `Feels ${Math.round(c.feels)}° · ${c.humidity}% hum`),
+          el('div', { class: 'muted small' }, `Wind ${Math.round(c.wind)} ${speedU} · H ${Math.round(d.daily[0].max)}° L ${Math.round(d.daily[0].min)}°`))));
+    }
+    parts.push(
+      el('div', { class: 'wx-hours' }, hrs.map((h) => el('div', { class: 'wx-h' },
+        el('span', { class: 'muted small' }, new Date(h.time).toLocaleTimeString(undefined, { hour: 'numeric' })),
+        svg(weatherInfo(h.code, h.isDay).svg), el('span', {}, `${Math.round(h.temp)}°`),
+        el('span', { class: 'pop' }, h.pop >= 20 ? `${h.pop}%` : ' ')))),
+      el('div', { class: 'wx-days' }, d.daily.slice(1, 6).map((x) => el('div', { class: 'wx-d' },
+        el('span', { class: 'wx-dn' }, day(x.date)), svg(weatherInfo(x.code, true).svg),
+        el('span', { class: 'wx-hl' }, el('b', {}, `${Math.round(x.max)}°`), ` ${Math.round(x.min)}°`),
+        el('span', { class: 'pop' }, x.pop >= 20 ? `${x.pop}%` : ' ')))));
+  }
+  box.replaceChildren(...parts.filter(Boolean));
 }
 
 // ---- system stats
@@ -741,13 +824,14 @@ function applyStatus() {
     if (!state) continue;
     total++;
     if (state === 'up') up++; else down.push(a.name);
+    if (S.cfg.appearance.statusDots === false) continue;
     $$(`[data-dot="${CSS.escape(a.id)}"]`).forEach((d) => {
       d.dataset.state = state;
       d.title = [s.code ? `HTTP ${s.code}` : s.error || '', s.ms != null ? `${s.ms} ms` : '', s.container ? `container: ${s.container.state}` : ''].filter(Boolean).join(' · ');
     });
   }
   // Folder dot: warn if anything inside is down
-  for (const f of S.cfg.items.filter((x) => x.type === 'folder')) {
+  for (const f of S.cfg.appearance.statusDots === false ? [] : S.cfg.items.filter((x) => x.type === 'folder')) {
     const anyDown = (f.items || []).some((a) => down.includes(a.name));
     $$(`[data-dot="${CSS.escape(f.id)}"]`).forEach((d) => (d.dataset.state = anyDown ? 'down' : ''));
   }
@@ -767,13 +851,14 @@ function startTimers() {
   const every = (ms, fn) => { fn(); S.timers.push(setInterval(() => { if (!document.hidden) fn(); }, ms)); };
   S.timers.push(setInterval(tickClock, 1000));
   every(15 * 60e3, loadWeather);
+  every(60e3, loadStation);
   every(10 * 60e3, loadCalendar);
   every(5e3, loadStats);
   every(15e3, loadDocker);
   every(60e3, loadStatus);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadStatus(); loadStats(); } });
 }
-export function reloadWidgets() { loadWeather(); loadCalendar(); loadStats(); loadDocker(); loadStatus(); }
+export function reloadWidgets() { S.station = null; loadStation(); loadWeather(); loadCalendar(); loadStats(); loadDocker(); loadStatus(); }
 
 function bootSequence() {
   if (S.cfg.theme !== 'jarvis' || sessionStorage.getItem('booted-' + slug)) return;

@@ -130,3 +130,10 @@
 .boot-ring { width: 120px; height: 120px; border-radius: 50%; border: 3px solid rgba(0, 229, 255, .15); border-top-color: var(--accent); border-right-color: var(--accent); animation: jv-spin .8s linear infinite; box-shadow: 0 0 30px rgba(0, 229, 255, .4), inset 0 0 30px rgba(0, 229, 255, .3); }
 .boot-lines { font-family: var(--font-display); font-size: 12px; letter-spacing: .2em; color: var(--accent); min-height: 110px; width: 340px; text-shadow: 0 0 8px var(--accent); }
 @media (prefers-reduced-motion: reduce) { .theme-jarvis .decor span, .theme-jarvis .reactor .r { animation: none !important; } }
+
+.theme-jarvis .wx-station > div { border-radius: 2px; background: rgba(0, 229, 255, .06); border: 1px solid rgba(0, 229, 255, .15); }
+.theme-jarvis .wx-station b { font-family: var(--font-display); font-size: 12px; color: #e8feff; }
+.theme-jarvis .wx-live { border-radius: 0; font-family: var(--font-display); animation: jv-blink 2s infinite; }
+.theme-jarvis .profile-btn { border-color: rgba(0, 229, 255, .45); box-shadow: 0 0 12px rgba(0, 229, 255, .35); }
+.theme-jarvis .profile-menu { border-radius: 2px; background: rgba(2, 16, 27, .97); }
+.theme-jarvis .pm-item { border-radius: 2px; }

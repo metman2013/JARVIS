@@ -60,3 +60,42 @@ async function geocode(q) {
 }
 
 module.exports = { forecast, geocode };
+
+// ---- Ambient Weather personal station (https://ambientweather.docs.apiary.io)
+// Needs an API key + Application key from ambientweather.net → Account → API Keys.
+const stationCache = cached(55 * 1000); // Ambient updates once a minute and rate-limits to 1 req/s per key
+async function ambient({ apiKey, appKey, mac } = {}) {
+  if (!apiKey || !appKey) throw new Error('Add your Ambient Weather API key and Application key');
+  const devices = await stationCache(`${apiKey}|${appKey}`, async () => {
+    const q = new URLSearchParams({ apiKey, applicationKey: appKey });
+    try {
+      return await getJson(`https://rt.ambientweather.net/v1/devices?${q}`, { insecure: false, timeout: 10000 });
+    } catch (e) {
+      if (/HTTP 401|HTTP 403/.test(e.message)) throw new Error('Ambient Weather rejected the keys — check the API key and Application key');
+      if (/HTTP 429/.test(e.message)) throw new Error('Ambient Weather rate limit — try again in a minute');
+      throw e;
+    }
+  });
+  if (!Array.isArray(devices) || !devices.length) throw new Error('No stations found on this Ambient Weather account');
+  const dev = devices.find((d) => d.macAddress === mac) || devices[0];
+  const d = dev.lastData || {};
+  const coords = dev.info && dev.info.coords && dev.info.coords.coords;
+  const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+  return {
+    name: (dev.info && dev.info.name) || 'Weather station',
+    mac: dev.macAddress,
+    coords: coords ? { lat: coords.lat, lon: coords.lon } : null,
+    updated: d.dateutc || null,
+    devices: devices.map((x) => ({ mac: x.macAddress, name: (x.info && x.info.name) || x.macAddress })),
+    // Always imperial from the API; the browser converts for metric.
+    data: {
+      temp: num(d.tempf), feels: num(d.feelsLike), dewPoint: num(d.dewPoint), humidity: num(d.humidity),
+      wind: num(d.windspeedmph), gust: num(d.windgustmph), maxGust: num(d.maxdailygust), windDir: num(d.winddir),
+      rainRate: num(d.hourlyrainin), rainDay: num(d.dailyrainin), rainEvent: num(d.eventrainin), rainMonth: num(d.monthlyrainin),
+      pressure: num(d.baromrelin), uv: num(d.uv), solar: num(d.solarradiation),
+      tempIn: num(d.tempinf), humidityIn: num(d.humidityin), lastRain: d.lastRain || null,
+    },
+  };
+}
+
+module.exports.ambient = ambient;

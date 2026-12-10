@@ -75,13 +75,35 @@ function clearSession(res) {
 }
 
 const adminConfigured = () => !!ADMIN_PASSWORD;
-const isAdmin = (req) => !ADMIN_PASSWORD || getSession(req).admin;
+// TRUSTED_NETWORKS="192.168.0.0/16,100.64.0.0/10" — requests from these addresses can edit without a password.
+// "*" trusts everyone. The client address comes from X-Forwarded-For when behind a proxy like Caddy.
+const TRUSTED = (process.env.TRUSTED_NETWORKS || '').split(',').map((s) => s.trim()).filter(Boolean);
+function ipv4ToInt(ip) {
+  const p = ip.split('.').map(Number);
+  return p.length === 4 && p.every((n) => n >= 0 && n <= 255) ? ((p[0] << 24) >>> 0) + (p[1] << 16) + (p[2] << 8) + p[3] : null;
+}
+function inCidr(ip, cidr) {
+  if (cidr === '*') return true;
+  const [net, bitsStr] = cidr.split('/');
+  if (ip.includes(':') || net.includes(':')) return ip === net; // IPv6: exact match only
+  const a = ipv4ToInt(ip), b = ipv4ToInt(net);
+  if (a === null || b === null) return false;
+  const bits = bitsStr === undefined ? 32 : +bitsStr;
+  const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+  return ((a & mask) >>> 0) === ((b & mask) >>> 0);
+}
+function clientIp(req) {
+  return String(req.ip || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+const trusted = (req) => TRUSTED.length > 0 && TRUSTED.some((c) => inCidr(clientIp(req), c));
+
+const isAdmin = (req) => !ADMIN_PASSWORD || getSession(req).admin || trusted(req);
 
 // Can this request change the given page?
 function canEdit(req, user) {
   if (!user) return false;
   const s = getSession(req);
-  if (s.admin) return true;
+  if (s.admin || trusted(req)) return true;
   if (user.passwordHash) return s.users.includes(user.slug);
   return !ADMIN_PASSWORD; // no page password: open only when no admin password is set
 }
@@ -100,4 +122,4 @@ function login(req, res, user, password) {
   return ok;
 }
 
-module.exports = { hashPassword, verifyPassword, getSession, setSession, clearSession, canEdit, canView, isAdmin, adminConfigured, login };
+module.exports = { trusted, clientIp, hashPassword, verifyPassword, getSession, setSession, clearSession, canEdit, canView, isAdmin, adminConfigured, login };

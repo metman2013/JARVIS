@@ -19,7 +19,8 @@ A self-hosted home dashboard to replace Heimdall. Each person gets their own pag
 3. Paste in [`docker-compose.yml`](docker-compose.yml) and edit the environment:
    | Variable | What it does |
    |---|---|
-   | `ADMIN_PASSWORD` | **Set this.** It unlocks editing on every page. Without it, anyone who can open a page can edit it. |
+   | `ADMIN_PASSWORD` | Unlocks editing on every page from anywhere. Without it (and without page passwords), anyone who can open a page can edit it. |
+   | `TRUSTED_NETWORKS` | Addresses that can edit without any password, for example `192.168.0.0/16,10.0.0.0/8,100.64.0.0/10` (your LAN plus Tailscale). `*` trusts everyone. Settings → Security shows the address the dashboard sees for you. |
    | `HOST_IP` | `192.168.1.12`. Used to build links for Docker containers. |
    | `INITIAL_USERS` | Pages to create on first start, as `address:Name:theme`, for example `me:Me:jarvis,wife:Wife:floral`. |
    | `DEFAULT_USER` | Optional. If set, `home.koeble.dev/` goes straight to that page instead of the "Who's here?" picker. |
@@ -71,7 +72,9 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
   - **Widgets**: weather location, calendar feeds, which column each widget is in, and whether stats and Docker are visible without logging in.
   - **Apps & Docker**: add containers, sort A–Z, find missing icons.
   - **Pages** (admin): add, rename or delete pages, or copy one page's apps to a new page.
-- **Calendar**: in Google Calendar, go to Settings → your calendar → **Secret address in iCal format**.
+- **Calendar**: in Google Calendar, go to Settings → your calendar → **Integrate calendar** → **Secret address in iCal format** (it ends in `/private-…/basic.ics`). The "Public address" gives HTTP 401 unless the calendar is public.
+- **Ambient Weather station**: Settings → Widgets → **Personal weather station**. Paste the API key and Application key from ambientweather.net → Account → API Keys. Live readings (temperature, wind and gust, rain, pressure, UV, indoor) replace the current conditions. The forecast still comes from Open-Meteo. The keys are never sent to people viewing the page without edit rights.
+- **Red status dots on apps that work**: the check runs from inside the container. Settings → Apps & Docker → **Check all apps now** shows the reason for each one. Common fixes are: use the LAN IP instead of a Tailscale or MagicDNS name, set `network_mode: host`, or turn the check off for that app.
 - **Container labels** (optional) override the guesses: `jarvis.name`, `jarvis.url`, `jarvis.icon`. Homepage-style `homepage.name`, `homepage.href` and `homepage.icon` labels also work.
 
 ## Development

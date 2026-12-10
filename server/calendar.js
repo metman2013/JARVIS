@@ -166,7 +166,17 @@ function expand(ev, windowStart, windowEnd) {
 async function fetchFeed(url) {
   return feedCache(url, async () => {
     const r = await request(url, { timeout: 15000, maxBytes: 20e6 });
-    if (r.status >= 400) throw new Error(`HTTP ${r.status}`);
+    if (r.status >= 400) {
+      const google = /google\.com/.test(url);
+      if (google && [401, 403, 404].includes(r.status)) {
+        throw new Error(`HTTP ${r.status} — Google refused this link. In Google Calendar open Settings → (your calendar) → Integrate calendar and copy the “Secret address in iCal format” (it ends in /private-…/basic.ics). The “Public address” only works if the calendar is made public.`);
+      }
+      throw new Error(`HTTP ${r.status}`);
+    }
+    const head = r.body.subarray(0, 200).toString('utf8');
+    if (!/BEGIN:VCALENDAR/i.test(r.body.subarray(0, 2000).toString('utf8'))) {
+      throw new Error(/<html|<!doctype/i.test(head) ? 'That link opens a web page, not a calendar file. Use the iCal / .ics address.' : 'Not an iCal (.ics) calendar');
+    }
     return parseICS(r.body.toString('utf8'));
   });
 }

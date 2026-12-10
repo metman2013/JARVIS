@@ -7,11 +7,15 @@ services:
     # build: .
     container_name: jarvis
     restart: unless-stopped
+    # If status dots show apps as offline that are really up (Docker can't reach the host's own IP,
+    # or names only your host can resolve), remove "ports:" below and use host networking instead:
+    # network_mode: host
     ports:
       - "80:80"
     environment:
       - TZ=America/Chicago                     # your time zone (clock, calendar)
-      - ADMIN_PASSWORD=change-me               # REQUIRED if reachable from the internet; unlocks editing on every page
+      - ADMIN_PASSWORD=change-me               # unlocks editing on every page from anywhere
+      - TRUSTED_NETWORKS=192.168.0.0/16,10.0.0.0/8,100.64.0.0/10   # LAN + Tailscale edit without a password ("*" = everyone)
       - HOST_IP=192.168.1.12                   # used to build links for Docker containers (http://HOST_IP:port)
       - INITIAL_USERS=me:Me:jarvis,wife:Wife:floral   # first run only: address:Name:theme,…  → /me and /wife
       - DEFAULT_USER=                          # optional: send home.koeble.dev/ straight to this page (e.g. me)

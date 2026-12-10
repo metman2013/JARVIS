@@ -87,3 +87,5 @@
 .theme-floral .modal-wrap, .theme-floral .drawer-wrap { background: rgba(120, 70, 100, .25); }
 .theme-floral .toast { background: #fff; }
 @media (prefers-reduced-motion: reduce) { .theme-floral .decor span, .theme-floral .hero-cat * { animation: none !important; } }
+.theme-floral .profile-btn { border: 3px solid #fff; box-shadow: 0 4px 12px rgba(214, 120, 160, .25); }
+.theme-floral .profile-menu { background: #fffafc; border-radius: 20px; }

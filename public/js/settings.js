@@ -13,7 +13,14 @@ let drawer = null, tab = 'look';
 export function openSettings(which) {
   if (which) tab = which;
   if (drawer) { drawTab(); return; }
-  const close = () => { drawer.wrap.classList.remove('open'); setTimeout(() => drawer && drawer.wrap.remove(), 250); drawer = null; document.removeEventListener('keydown', onKey); };
+  const close = () => {
+    if (!drawer) return;
+    const w = drawer.wrap; // keep a reference: the timer must remove this exact overlay
+    w.classList.remove('open');
+    setTimeout(() => w.remove(), 250);
+    drawer = null;
+    document.removeEventListener('keydown', onKey);
+  };
   const onKey = (e) => { if (e.key === 'Escape' && !$('.modal-wrap')) close(); };
   const nav = el('nav', { class: 'tabs' });
   const body = el('div', { class: 'drawer-b' });
@@ -147,6 +154,7 @@ function widgets() {
       el('div', { class: 'grid2' },
         field('Units', select([['imperial', '°F, mph'], ['metric', '°C, km/h']], w.weather.units, reload((v) => (w.weather.units = v)))),
         side(w.weather))),
+    stationSection(w.weather),
     section('Calendar',
       toggle('Show calendar', w.calendar.enabled, reload((v) => (w.calendar.enabled = v))),
       el('p', { class: 'muted small' }, 'Add iCal (.ics) links. Google Calendar: Settings → your calendar → “Secret address in iCal format”. iCloud: share calendar → Public. Outlook: Publish calendar → ICS link.'),
@@ -165,6 +173,34 @@ function widgets() {
       toggle('Hide stopped containers', w.docker.hideStopped, reload((v) => (w.docker.hideStopped = v))),
       toggle('Visible without logging in', w.docker.public, reload((v) => (w.docker.public = v))),
       side(w.docker)));
+}
+
+function stationSection(wx) {
+  const st = wx.station;
+  const out = el('div', { class: 'small' });
+  const reloadSt = () => { save(); reloadWidgets(); };
+  const test = async () => {
+    out.replaceChildren(el('span', { class: 'muted' }, 'Contacting Ambient Weather…'));
+    await new Promise((r) => setTimeout(r, 500)); // let the save land first
+    try {
+      const r = await api('GET', `/api/u/${S.slug}/station`);
+      if (r.error) throw new Error(r.error);
+      const pick = r.devices.length > 1 ? field('Station', select(r.devices.map((d) => [d.mac, d.name]), st.mac || r.mac, (v) => { st.mac = v; reloadSt(); })) : null;
+      out.replaceChildren(el('div', { class: 'ok' }, `Connected to “${r.name}” — ${r.data.temp}°F, updated ${r.updated ? new Date(r.updated).toLocaleTimeString() : '?'}.`), pick,
+        r.coords && (wx.lat == null || !wx.name) ? el('button', { class: 'btn small', onclick: () => { Object.assign(wx, { lat: r.coords.lat, lon: r.coords.lon, name: r.name }); reloadSt(); toast('Forecast location set to the station', 'ok'); } }, 'Use station location for the forecast') : null);
+      if (!st.mac) st.mac = r.mac;
+      reloadSt();
+    } catch (e) { out.replaceChildren(el('div', { class: 'err' }, e.message)); }
+  };
+  return section('Personal weather station',
+    el('p', { class: 'muted small' }, 'Show live readings from your Ambient Weather station (the forecast still comes from Open-Meteo). Create both keys at ambientweather.net → Account → API Keys: an “API Key” and an “Application Key”.'),
+    toggle('Use my Ambient Weather station', st.enabled, (v) => { st.enabled = v; reloadSt(); render(); }),
+    st.enabled ? el('div', {},
+      el('div', { class: 'grid2' },
+        field('API key', el('input', { type: 'password', autocomplete: 'off', value: st.apiKey, placeholder: 'API key', onchange: (e) => { st.apiKey = e.target.value.trim(); save(); } })),
+        field('Application key', el('input', { type: 'password', autocomplete: 'off', value: st.appKey, placeholder: 'Application key', onchange: (e) => { st.appKey = e.target.value.trim(); save(); } }))),
+      toggle('Show indoor temperature', st.showIndoor !== false, (v) => { st.showIndoor = v; save(); render(); reloadWidgets(); }),
+      el('button', { class: 'btn small', onclick: test }, 'Connect & test'), out) : null);
 }
 
 // ------------------------------------------------------------------ Apps & Docker
@@ -222,10 +258,45 @@ function apps() {
         el('button', { class: 'btn small', onclick: () => { S.cfg.items.sort((x, y) => (x.type === y.type ? x.name.localeCompare(y.name) : x.type === 'folder' ? -1 : 1)); S.cfg.items.forEach((f) => f.type === 'folder' && f.items.sort((x, y) => x.name.localeCompare(y.name))); save(); renderApps(); toast('Sorted', 'ok'); } }, 'Sort A–Z'),
         el('button', { class: 'btn small', onclick: (e) => fixIcons(e.currentTarget) }, 'Find missing icons'),
         el('button', { class: 'btn small', onclick: (e) => localize(e.currentTarget) }, 'Store all icons locally'))),
+    statusSection(),
     section('Docker containers',
       el('p', { class: 'muted small' }, 'Add running containers as apps. Linked tiles show live container state. Labels jarvis.name / jarvis.url / jarvis.icon on a container override the guesses.'),
       el('div', { class: 'btn-row' }, el('button', { class: 'btn small', onclick: draw }, svg(ICONS.refresh), 'Refresh'), el('button', { class: 'btn small', onclick: addAll }, 'Add all with web ports')),
       list));
+}
+
+function statusSection() {
+  const a = S.cfg.appearance;
+  const list = el('div', { class: 'status-list' });
+  const run = async (btn) => {
+    btn.disabled = true;
+    list.replaceChildren(el('div', { class: 'muted small' }, 'Checking every app from the dashboard server…'));
+    let st = {};
+    try { st = await api('GET', `/api/u/${S.slug}/status?fresh=1`); } catch (e) { list.replaceChildren(el('div', { class: 'err small' }, e.message)); btn.disabled = false; return; }
+    const rows = [];
+    for (const app of allAppObjs()) {
+      const r = st[app.id] || {};
+      const checked = 'up' in r || r.container;
+      const down = ('up' in r && !r.up) || (r.container && r.container.state !== 'running');
+      const why = [
+        'up' in r ? (r.code ? `HTTP ${r.code}${r.ms != null ? ` · ${r.ms} ms` : ''}` : r.error || '') : app.ping === false ? 'check off' : 'no http(s) link',
+        r.container ? `container ${r.container.state}` : '',
+      ].filter(Boolean).join(' · ');
+      rows.push({ down, checked, node: el('div', { class: `status-row ${checked ? (down ? 'down' : 'up') : ''}` },
+        el('i'), el('div', { class: 'grow' }, el('b', {}, app.name), el('div', { class: 'muted small' }, app.url || '')),
+        el('div', { class: 'why' }, why,
+          app.ping !== false && 'up' in r ? el('button', { class: 'btn small', style: { marginLeft: '8px' }, onclick: (e) => { app.ping = false; save(); e.currentTarget.replaceWith(document.createTextNode(' · check turned off')); } }, 'Stop checking') : null)) });
+    }
+    rows.sort((x, y) => y.down - x.down);
+    const n = rows.filter((r) => r.down).length;
+    list.replaceChildren(el('div', { class: 'small' }, n ? `${n} app(s) look offline from inside the container:` : 'Everything answered ✓'), ...rows.map((r) => r.node));
+    btn.disabled = false;
+  };
+  return section('Online status dots',
+    toggle('Show online/offline dots on apps', a.statusDots !== false, (v) => { a.statusDots = v; save(); render(); }),
+    el('p', { class: 'muted small' }, 'The check runs from the dashboard container, not your browser. If an app works for you but shows red here, the usual reasons are: a host name the container can’t look up (Tailscale MagicDNS or local-only DNS), a Tailscale-only address, or a firewall blocking Docker from reaching the host’s own IP. Fix: use the LAN IP in the link, set network_mode: host in the stack, or turn the check off for that app.'),
+    el('button', { class: 'btn small', onclick: (e) => run(e.currentTarget) }, 'Check all apps now'),
+    list);
 }
 
 // ------------------------------------------------------------------ Import / Backup
@@ -291,7 +362,10 @@ function account() {
   const pw2 = el('input', { type: 'password', placeholder: 'Repeat password', autocomplete: 'new-password' });
   const me = S.me;
   return el('div', {},
+    S.info.trusted ? section('Trusted network',
+      el('p', { class: 'ok small' }, `Your address (${S.info.clientIp}) is in TRUSTED_NETWORKS, so you can edit every page without a password.`)) : null,
     section('Who can edit this page',
+      !S.info.trusted ? el('p', { class: 'muted small' }, `Tip: set TRUSTED_NETWORKS in the stack (e.g. 192.168.0.0/16,100.64.0.0/10 for LAN + Tailscale) to skip passwords at home. Your address right now: ${S.info.clientIp}.`) : null,
       el('p', { class: 'muted small' }, me.adminConfigured
         ? 'The admin password (ADMIN_PASSWORD) can always edit. Give this page its own password so its owner can edit it too.'
         : 'No ADMIN_PASSWORD is set, so pages without a password can be edited by anyone who can open them. Set ADMIN_PASSWORD in the stack if this is reachable from the internet.'),

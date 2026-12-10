@@ -31,7 +31,11 @@ function request(url, { method = 'GET', timeout = 8000, maxBytes = 5e6, insecure
       res.on('error', reject);
     });
     req.setTimeout(timeout, () => req.destroy(new Error('timeout')));
-    req.on('error', reject);
+    req.on('error', (e) => {
+      const why = { ECONNREFUSED: 'connection refused', ENOTFOUND: 'host name not found (DNS)', EHOSTUNREACH: 'host unreachable', ETIMEDOUT: 'timed out', ECONNRESET: 'connection reset', EAI_AGAIN: 'DNS lookup failed' }[e.code];
+      if (why) e.message = `${why} (${e.code})`;
+      reject(e);
+    });
     req.end();
   });
 }
