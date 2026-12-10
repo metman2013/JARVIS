@@ -16,7 +16,7 @@ A self-hosted home dashboard to replace Heimdall. Each person gets their own pag
 
 1. **Stop and remove the Heimdall container** first, because it is using port 80. Leave its config folder alone so you can import from it.
 2. Portainer → **Stacks → Add stack** → name it `jarvis`.
-3. Paste in [`docker-compose.yml`](docker-compose.yml) and edit the environment. For a work or shared network, use [`docker-compose.work.yml`](docker-compose.work.yml) instead. It trusts no network and has no admin password. Each page asks for a password the first time it's opened, and a locked page can only be edited, renamed or deleted by someone logged in to it.
+3. Paste in [`docker-compose.yml`](docker-compose.yml) and edit the environment. For a work or shared network, use [`docker-compose.work.yml`](docker-compose.work.yml) instead. It trusts no network and has no admin password. See [Using it at work](#using-it-at-work-per-page-passwords).
    | Variable | What it does |
    |---|---|
    | `ADMIN_PASSWORD` | Unlocks editing on every page from anywhere. Without it (and without page passwords), anyone who can open a page can edit it. |
@@ -53,6 +53,41 @@ home.koeble.dev {
 }
 ```
 Each page is a path on that domain, for example `home.koeble.dev/me` and `home.koeble.dev/wife`. Because this is reachable from the internet, set `ADMIN_PASSWORD`, and consider giving each page its own password (Settings → Security). Pages can also be marked **private** so a password is needed even to view them.
+
+## Using it at work (per-page passwords)
+
+[`docker-compose.work.yml`](docker-compose.work.yml) is a stack for a shared network, such as an office. Each person gets a page locked with their own password, and nobody can edit just by being on the network.
+
+| Setting | Value | Why |
+|---|---|---|
+| `TRUSTED_NETWORKS` | empty | A trusted network can edit every page without a password, and an office network would cover everyone. |
+| `ADMIN_PASSWORD` | unset | Nobody has a master key. Each page belongs to whoever set its password. |
+| `PAGE_PASSWORD_PROMPT` | `true` | A page with no password asks for one when it's opened. |
+| `INITIAL_USERS` | `me:Me:jarvis,boss:Boss:midnight` | Creates `/me` and `/boss` on the first run. |
+| `HOST_IP` | the server's IP | Builds links for Docker containers. |
+
+**After you deploy it:**
+
+1. Open `http://SERVER/me`. A **Lock Me's page** box asks for a password, typed twice. Turn on **Private** if the page should need the password even to view it.
+2. Your boss opens `http://SERVER/boss` and does the same with their own password.
+3. Later, use the **🔒** button at the top of a page to log in. Change the password under Settings → Account.
+
+Do steps 1 and 2 right away. Until a page has a password, anyone who can reach the server can change it. **Not now** closes the box, and it comes back on the next visit.
+
+**Once a page has a password:**
+
+- Only someone logged in to that page can edit, rename or delete it. A Private page also hides its links from anyone not logged in.
+- A new page can't be copied from a Private page unless you're logged in to that page.
+- New pages can still be added by anyone in Settings → Pages. They get the same first-visit prompt.
+
+**If a password is forgotten:**
+
+1. Add `ADMIN_PASSWORD=<something>` to the stack and redeploy.
+2. Open the page, click **🔒**, and log in with the admin password.
+3. Set a new password under Settings → Account.
+4. Remove `ADMIN_PASSWORD` again and redeploy.
+
+Passwords are stored hashed (scrypt) in the data volume. If people other than you will open the dashboard over the network, put HTTPS in front of it (Caddy, nginx, etc.) so passwords aren't sent in plain text.
 
 ## Moving from Heimdall
 
