@@ -16,7 +16,7 @@ A self-hosted home dashboard to replace Heimdall. Each person gets their own pag
 
 1. **Stop and remove the Heimdall container** first, because it is using port 80. Leave its config folder alone so you can import from it.
 2. Portainer → **Stacks → Add stack** → name it `jarvis`.
-3. Paste in [`docker-compose.yml`](docker-compose.yml) and edit the environment:
+3. Paste in [`docker-compose.yml`](docker-compose.yml) and edit the environment. For a work or shared network, use [`docker-compose.work.yml`](docker-compose.work.yml) instead. It trusts no network, requires the admin password, and gives each person a page locked with their own password.
    | Variable | What it does |
    |---|---|
    | `ADMIN_PASSWORD` | Unlocks editing on every page from anywhere. Without it (and without page passwords), anyone who can open a page can edit it. |
