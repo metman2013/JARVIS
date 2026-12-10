@@ -659,16 +659,35 @@ function tile(item, ctx = 'top') {
   return t;
 }
 
-// Long press on a tile enters edit mode (like a phone)
+// Hold a tile (mouse, trackpad or finger) to enter edit mode, like a phone — and keep dragging it.
 function longPress(t) {
   if (!S.me.canEdit || S.editing) return;
-  let timer;
-  const cancel = () => clearTimeout(timer);
+  let timer = null, sx = 0, sy = 0;
+  const cancel = () => { clearTimeout(timer); timer = null; t.classList.remove('holding'); };
   t.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse') return;
-    timer = setTimeout(() => { t.addEventListener('click', (ev) => ev.preventDefault(), { once: true }); toggleEdit(); }, 650);
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    sx = e.clientX; sy = e.clientY;
+    const pid = e.pointerId, id = t.dataset.id;
+    t.classList.add('holding');
+    timer = setTimeout(() => {
+      timer = null;
+      t.classList.remove('holding');
+      // The release after a hold must not open the app
+      suppressClick = true;
+      const clear = () => { setTimeout(() => (suppressClick = false), 80); window.removeEventListener('pointerup', clear); window.removeEventListener('pointercancel', clear); };
+      window.addEventListener('pointerup', clear);
+      window.addEventListener('pointercancel', clear);
+      if (navigator.vibrate) navigator.vibrate(15);
+      toggleEdit();
+      // Continue straight into a drag of the same app with the pointer that is still held down
+      const nt = document.querySelector(`.tile[data-id="${CSS.escape(id)}"]`);
+      const found = find(id);
+      if (nt && found) startDrag({ clientX: sx, clientY: sy, pointerId: pid }, nt, found.item);
+    }, 550);
   });
-  ['pointerup', 'pointerleave', 'pointercancel', 'pointermove'].forEach((ev) => t.addEventListener(ev, (e) => { if (ev !== 'pointermove' || Math.abs(e.movementX) + Math.abs(e.movementY) > 6) cancel(); }));
+  t.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) cancel(); });
+  ['pointerup', 'pointerleave', 'pointercancel', 'dragstart'].forEach((ev) => t.addEventListener(ev, () => timer && cancel()));
+  t.addEventListener('contextmenu', (e) => { if (e.pointerType !== 'mouse' || timer) e.preventDefault(); });
 }
 
 export function renderApps() {

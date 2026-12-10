@@ -117,6 +117,8 @@ body.has-bg .bg-dim { display: block; }
 .tile-icon > .letter { font-weight: 700; font-size: calc(var(--icon) * .36); color: var(--text); letter-spacing: -.02em; }
 .tile:hover .tile-icon, .tile:focus-visible .tile-icon { transform: translateY(-3px) scale(1.06); }
 .tile:active .tile-icon { transform: scale(.94); }
+.tile.holding .tile-icon { transition: transform .55s ease; transform: scale(.9); }
+body:not(.editing) .apps-grid .tile { -webkit-touch-callout: none; }
 .tile-text { max-width: calc(var(--icon) + 36px); text-align: center; min-width: 0; }
 .tile-label { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 3px rgba(0,0,0,.35); }
 .tile-desc { display: none; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
