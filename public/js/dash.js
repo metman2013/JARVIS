@@ -4,7 +4,7 @@ import { openSettings } from './settings.js';
 const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean)[0] || '');
 export const S = {
   slug, cfg: null, me: null, info: null, editing: false, status: {}, drag: null,
-  weather: null, calendar: null, stats: null, docker: null, cal: { offset: 0, day: null }, timers: [],
+  weather: null, calendar: null, stats: null, docker: null, services: null, svcHealth: null, cal: { offset: 0, day: null }, timers: [],
 };
 
 // ------------------------------------------------------------------ boot
@@ -137,6 +137,7 @@ export function render() {
   if (w.stats.enabled && (w.stats.public || S.me.canEdit)) place('stats', panel('stats', 'System', statsBody()));
   if (w.calendar.enabled) place('calendar', panel('calendar', 'Calendar', calendarBody()));
   if (w.docker.enabled && (w.docker.public || S.me.canEdit)) place('docker', panel('docker', 'Containers', dockerBody()));
+  if (w.services && w.services.enabled) place('services', panel('services', w.services.title || 'Services', el('div', { class: 'sv-body' }, loadingNode())));
 
   const layout = el('main', { class: `layout${left.length ? '' : ' no-left'}${right.length ? '' : ' no-right'}` },
     left.length ? el('aside', { class: 'col col-left' }, left) : null,
@@ -374,7 +375,8 @@ function renderBriefing() {
   }
 
   // Services
-  const h = S.health;
+  const th = S.health, sh = S.svcHealth;
+  const h = th || sh ? { total: ((th && th.total) || 0) + ((sh && sh.total) || 0), down: [...((th && th.down) || []), ...((sh && sh.down) || [])] } : null;
   if (h && h.total) sentences.push(h.down.length ? v.someDown(h.down.slice(0, 3).join(', ') + (h.down.length > 3 ? ` and ${h.down.length - 3} more` : '')) : v.allOk(h.total));
 
   const text = sentences.join(' ');
@@ -634,6 +636,44 @@ function renderDocker() {
   box.replaceChildren(el('div', { class: 'dk-list' }, list.map((c) => el(c.url ? 'a' : 'div', {
     class: `dk ${c.state} ${c.health}`, href: c.url ? safeUrl(c.url) : null, target: c.url ? '_blank' : null, rel: 'noopener', title: `${c.name}\n${c.status}`,
   }, el('i', { class: 'dk-dot' }), el('span', { class: 'dk-n' }, c.title || c.name), el('span', { class: 'dk-s muted' }, c.status.replace(/\s*\(.*\)/, ''))))));
+}
+
+// ---- services (standalone checks + Uptime Kuma / Proxmox / Home Assistant)
+export async function loadServices(fresh) {
+  const w = S.cfg.widgets.services;
+  if (!w || !w.enabled) { S.svcHealth = null; return; }
+  try { S.services = await api('GET', `/api/u/${slug}/services${fresh ? '?fresh=1' : ''}`); } catch (e) { S.services = { error: e.message }; }
+  renderServices();
+}
+function renderServices() {
+  const box = $('#w-services .sv-body');
+  const d = S.services;
+  if (Array.isArray(d)) {
+    const rows = d.flatMap((g) => g.rows || []);
+    S.svcHealth = { total: rows.filter((r) => r.state && r.state !== 'maint').length, down: [...rows.filter((r) => r.state === 'down').map((r) => r.name), ...d.filter((g) => g.error).map((g) => g.name || g.type)] };
+    renderBriefing();
+  }
+  if (!box) return;
+  if (!d) return box.replaceChildren(loadingNode());
+  if (d.error) return box.replaceChildren(el('div', { class: 'err small pad' }, d.error));
+  if (!d.length) return box.replaceChildren(el('div', { class: 'muted small pad' }, S.me.canEdit ? 'Nothing to watch yet: add checks in Settings → Widgets → Services.' : 'Nothing to show.'));
+  const rows = d.flatMap((g) => g.rows || []);
+  const up = rows.filter((r) => r.state === 'up').length;
+  $('#w-services .panel-x').textContent = `${up}/${rows.filter((r) => r.state && r.state !== 'maint').length} up`;
+  const row = (r) => el('div', { class: 'sv', 'data-state': r.state || '', title: [r.detail, r.ms != null ? `${r.ms} ms` : ''].filter(Boolean).join(' · ') },
+    el('i', { class: 'dk-dot' }), el('span', { class: 'dk-n' }, r.name),
+    el('span', { class: 'dk-s muted' }, r.value || (r.state === 'down' ? (r.detail || 'down') : r.ms != null ? `${r.ms} ms` : r.detail || '')));
+  // Plain checks share one list; each integration gets its own heading.
+  const checks = d.filter((g) => !['kuma', 'proxmox', 'ha'].includes(g.type));
+  const groups = d.filter((g) => ['kuma', 'proxmox', 'ha'].includes(g.type));
+  box.replaceChildren(el('div', { class: 'dk-list sv-list' },
+    checks.flatMap((g) => (g.error ? [el('div', { class: 'sv', 'data-state': 'down', title: g.error }, el('i', { class: 'dk-dot' }), el('span', { class: 'dk-n' }, g.name), el('span', { class: 'dk-s muted' }, g.error))] : (g.rows || []).map(row))),
+    groups.map((g) => [
+      el('div', { class: 'sv-h' }, g.name || { kuma: 'Uptime Kuma', proxmox: 'Proxmox', ha: 'Home Assistant' }[g.type]),
+      g.error ? el('div', { class: 'err small', style: { padding: '2px 6px' } }, g.error) : null,
+      ...(g.rows || []).map(row),
+      !g.error && !(g.rows || []).length ? el('div', { class: 'muted small', style: { padding: '2px 6px' } }, 'Nothing matched.') : null,
+    ])));
 }
 
 // ---- status bar
@@ -960,6 +1000,7 @@ export async function editApp(id, intoFolder = null) {
         if (v) a.kind = v; else delete a.kind;
         a.ping = v !== 'link';
       }), 'Apps you host get a green / red dot. Websites (Gemini, Gmail…) never do. Automatic treats home-network addresses as apps and anything else as a website.'),
+      checkField(a),
       field('Open in', select([['', 'Default'], ['new', 'New tab'], ['same', 'Same tab']], a.newTab === true ? 'new' : a.newTab === false ? 'same' : '', (v) => { if (v === '') delete a.newTab; else a.newTab = v === 'new'; }))));
   drawPreview();
 
@@ -986,6 +1027,37 @@ export async function editApp(id, intoFolder = null) {
   });
   body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') commit(); });
 }
+// How an app's online dot is worked out: automatic (container, else the web address), or an explicit check.
+function checkField(a) {
+  const c = a.check || {};
+  const busy = async (btn, fn) => { btn.disabled = true; try { await fn(); } catch (e) { toast(e.message, 'error'); } btn.disabled = false; };
+  const HINT = {
+    '': 'A matching Docker container, otherwise the web address above.',
+    http: 'Web page: up when it answers (any HTTP code below 500).',
+    tcp: 'Port: up when a TCP connection opens. For things without a web page: SSH 22, SMB 445, MQTT 1883, databases…',
+    ping: 'Ping: up when the host answers ICMP ping. Good for printers, switches, access points, cameras.',
+  };
+  const PH = { '': '', http: 'Leave empty to check the address above, or http://192.168.1.20:8080/health', tcp: '192.168.1.20:445   (empty = host and port of the address above)', ping: '192.168.1.20   (empty = host of the address above)' };
+  const target = el('input', { value: c.target || '', placeholder: PH[c.type || ''], oninput: (e) => { a.check = { ...(a.check || {}), target: e.target.value.trim() }; } });
+  const hint = el('div', { class: 'muted small' }, HINT[c.type || '']);
+  const targetRow = el('div', { style: { display: c.type ? '' : 'none' } }, target);
+  const result = el('div', { class: 'small' });
+  return field('Online check', el('div', { class: 'stack' },
+    el('div', { class: 'inline' },
+      select([['', 'Automatic'], ['http', 'Web page (HTTP)'], ['tcp', 'Port (TCP)'], ['ping', 'Ping (ICMP)']], c.type || '', (v) => {
+        if (v) a.check = { ...(a.check || {}), type: v }; else delete a.check;
+        target.placeholder = PH[v]; hint.textContent = HINT[v]; targetRow.style.display = v ? '' : 'none'; result.textContent = '';
+      }),
+      el('button', { class: 'btn small', type: 'button', onclick: (e) => busy(e.currentTarget, async () => {
+        const ch = a.check || {};
+        const r = await api('POST', `/api/u/${slug}/services/test`, { type: ch.type || 'http', target: ch.target || a.url, name: a.name });
+        const row = r.rows && r.rows[0];
+        result.className = `small ${row && row.state === 'up' ? 'ok' : 'err'}`;
+        result.textContent = r.error || (row ? `${row.state === 'up' ? 'Up' : 'Down'}${row.ms != null ? ` · ${row.ms} ms` : ''}${row.detail ? ` · ${row.detail}` : ''}` : '');
+      }) }, 'Test')),
+    targetRow, hint, result));
+}
+
 // Fill in an icon in the background for new apps without one
 async function autoIcon(a) {
   try {
@@ -1014,7 +1086,7 @@ function applyStatus() {
     if (S.cfg.appearance.statusDots === false) continue;
     $$(`[data-dot="${CSS.escape(a.id)}"]`).forEach((d) => {
       d.dataset.state = state;
-      d.title = [s.code ? `HTTP ${s.code}` : s.error || '', s.ms != null ? `${s.ms} ms` : '', s.container ? `container ${s.container.name}: ${s.container.status || s.container.state}` : ''].filter(Boolean).join(' · ');
+      d.title = [s.via && s.via !== 'http' ? (s.via === 'tcp' ? 'port check' : 'ping') : '', s.code ? `HTTP ${s.code}` : s.error || s.detail || '', s.ms != null ? `${s.ms} ms` : '', s.container ? `container ${s.container.name}: ${s.container.status || s.container.state}` : ''].filter(Boolean).join(' · ');
     });
   }
   // Folder dot: warn if anything inside is down
@@ -1045,10 +1117,11 @@ function startTimers() {
   every(10 * 60e3, loadCalendar);
   every(5e3, loadStats);
   every(15e3, loadDocker);
+  every(60e3, () => loadServices());
   every(60e3, loadStatus);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadStatus(); loadStats(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadStatus(); loadStats(); loadServices(); } });
 }
-export function reloadWidgets() { S.station = null; loadStation(); loadWeather(); loadCalendar(); loadStats(); loadDocker(); loadStatus(); }
+export function reloadWidgets() { S.station = null; loadStation(); loadWeather(); loadCalendar(); loadStats(); loadDocker(); loadStatus(); loadServices(); }
 
 function bootSequence() {
   if (S.cfg.theme !== 'jarvis' || sessionStorage.getItem('booted-' + slug)) return;

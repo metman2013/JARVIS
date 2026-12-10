@@ -56,6 +56,7 @@ function defaultConfig(slug, name, theme) {
       stats: { enabled: jarvis, side: 'left', public: false },
       calendar: { enabled: true, side: 'right', days: 14, feeds: [] },
       docker: { enabled: jarvis, side: 'right', public: false, hideStopped: false },
+      services: { enabled: false, side: 'left', title: 'Services', items: [] },
     },
     items: [],
   };

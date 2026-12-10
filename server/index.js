@@ -13,6 +13,7 @@ const calendar = require('./calendar');
 const icons = require('./icons');
 const heimdall = require('./heimdall');
 const { request, cached, isOverridden } = require('./net');
+const monitors = require('./monitors');
 const pkg = require('../package.json');
 
 const PORT = +process.env.PORT || 80;
@@ -67,6 +68,7 @@ function forViewer(req, u) {
     out.widgets = JSON.parse(JSON.stringify(out.widgets));
     const st = out.widgets.weather.station;
     if (st) { st.apiKey = st.apiKey ? '•' : ''; st.appKey = st.appKey ? '•' : ''; }
+    for (const m of (out.widgets.services && out.widgets.services.items) || []) for (const k of monitors.SECRET_KEYS) if (m[k]) m[k] = '•';
   }
   return out;
 }
@@ -157,12 +159,19 @@ app.put('/api/u/:slug', loadUser, requireEdit, (req, res) => {
   // Never overwrite stored API keys with the masked placeholder a viewer receives
   const oldSt = req.user.widgets.weather.station || {}, newSt = next.widgets && next.widgets.weather && next.widgets.weather.station;
   if (newSt) for (const k of ['apiKey', 'appKey']) if (newSt[k] === '•') newSt[k] = oldSt[k] || '';
+  keepSecrets(next.widgets && next.widgets.services && next.widgets.services.items, req.user);
   next.slug = req.user.slug;
   next.passwordHash = req.user.passwordHash;
   next.updatedAt = new Date().toISOString();
   store.saveUser(store.withDefaults(next));
   res.json({ ok: true, updatedAt: next.updatedAt });
 });
+
+// A '•' placeholder (what viewers and the editor see) means "keep the stored secret" for that service entry.
+function keepSecrets(items, user) {
+  const prev = new Map(((user.widgets.services && user.widgets.services.items) || []).map((m) => [m.id, m]));
+  for (const m of items || []) for (const k of monitors.SECRET_KEYS) if (m[k] === '•') m[k] = (prev.get(m.id) || {})[k] || '';
+}
 
 app.post('/api/u/:slug/password', loadUser, requireEdit, (req, res) => {
   const u = req.user;
@@ -242,24 +251,13 @@ app.get('/api/docker/containers', requireAnyEditor, wrap(async (req, res) => {
 // Status for each app: HTTP reachability (pinged from the server, so LAN addresses work) + linked container state
 const pingCache = cached(45 * 1000);
 // Any HTTP answer (even 401/403/404) means the service is up; only no answer or 5xx counts as down.
-async function checkUrl(url) {
-  let first;
-  try {
-    const r = await request(url, { method: 'HEAD', timeout: 6000 });
-    if (r.status < 400) return { up: true, code: r.status, ms: r.ms };
-    first = { up: r.status < 500, code: r.status, ms: r.ms };
-  } catch (e) {
-    first = { up: false, error: e.message };
-  }
-  // Some apps reject or hang on HEAD — try a normal GET before calling it down.
-  try {
-    const r = await request(url, { timeout: 8000, maxBytes: 2e5 });
-    return { up: r.status < 500, code: r.status, ms: r.ms };
-  } catch (e) {
-    return first.code ? first : { up: false, error: e.message };
-  }
-}
-const ping = (url, fresh) => (fresh ? checkUrl(url) : pingCache(url, () => checkUrl(url)));
+const ping = (url, fresh) => (fresh ? monitors.checkHttp(url) : pingCache(url, () => monitors.checkHttp(url)));
+// A tile's own check: { type: 'http' | 'tcp' | 'ping', target } (target empty = the tile's address)
+const CHECKS = new Set(['http', 'tcp', 'ping']);
+const runTileCheck = (a, fresh) => {
+  const go = () => monitors.runCheck(a.check.type, a.check.target, a.url);
+  return fresh ? go() : pingCache(`${a.check.type}|${a.check.target || ''}|${a.url}`, go);
+};
 // App (self-hosted: gets an online dot) or website (just a link: never checked)?
 // An explicit choice wins; when unset, anything on the home network counts as an app.
 function isHomeHost(url) {
@@ -275,7 +273,7 @@ function isHomeHost(url) {
 function kindOf(a) {
   if (a.kind === 'link' || a.kind === 'app') return a.kind;
   if (a.ping === false) return 'link';
-  if (a.container) return 'app';
+  if (a.container || (a.check && CHECKS.has(a.check.type))) return 'app';
   return isHomeHost(a.url) ? 'app' : 'auto';
 }
 
@@ -312,7 +310,8 @@ app.get('/api/u/:slug/status', loadUser, requireView, wrap(async (req, res) => {
   await Promise.all(apps.map(async (a) => {
     const s = {};
     let kind = kindOf(a);
-    const c = kind !== 'link' && containers ? matchContainer(a, containers) : null;
+    const own = a.check && CHECKS.has(a.check.type) && !a.container; // an explicit check beats guessing a container
+    const c = kind !== 'link' && !own && containers ? matchContainer(a, containers) : null;
     // Unset and not on the home network: a public website, unless a container matches it.
     if (kind === 'auto') kind = c ? 'app' : 'link';
     s.kind = kind;
@@ -322,12 +321,29 @@ app.get('/api/u/:slug/status', loadUser, requireView, wrap(async (req, res) => {
       s.container = { name: c.name, state: c.state, status: c.status, health: c.health, auto: !a.container };
     } else if (a.container && containers) {
       s.container = { name: a.container, state: 'missing' };
+    } else if (own) {
+      Object.assign(s, await runTileCheck(a, fresh), { via: a.check.type });
     } else if (/^https?:\/\//.test(a.url || '')) {
       Object.assign(s, await ping(a.url, fresh));
     }
     out[a.id] = s;
   }));
   res.json(out);
+}));
+
+// ---------- Services widget: standalone checks + Uptime Kuma / Proxmox / Home Assistant
+app.get('/api/u/:slug/services', loadUser, requireView, wrap(async (req, res) => {
+  const w = req.user.widgets.services || {};
+  const fresh = req.query.fresh === '1' && auth.canEdit(req, req.user);
+  const items = (w.items || []).filter((m) => m.enabled !== false);
+  const out = await Promise.all(items.map(async (m) => ({ id: m.id, name: m.name || '', type: m.type, ...(await monitors.runService(m, fresh)) })));
+  res.json(out);
+}));
+// Try an entry from the editor before saving it ('•' = use the stored token for that entry)
+app.post('/api/u/:slug/services/test', loadUser, requireEdit, wrap(async (req, res) => {
+  const m = { ...(req.body || {}) };
+  keepSecrets([m], req.user);
+  res.json(await monitors.runService(m, true));
 }));
 
 // ---------- icons

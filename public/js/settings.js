@@ -1,5 +1,5 @@
 import { $, $$, el, svg, api, iconSrc, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS } from './common.js';
-import { S, save, render, renderApps, reloadWidgets, iconNode, loginModal } from './dash.js';
+import { S, save, render, renderApps, reloadWidgets, iconNode, loginModal, loadServices } from './dash.js';
 
 const THEME_INFO = {
   jarvis: ['J.A.R.V.I.S.', 'Tron / Iron Man holographic command center', ['#020a12', '#00e5ff', '#ff9f1c']],
@@ -188,12 +188,137 @@ function widgets() {
       toggle('Show CPU / RAM / disk / network', w.stats.enabled, reload((v) => (w.stats.enabled = v))),
       toggle('Visible without logging in', w.stats.public, reload((v) => (w.stats.public = v)), 'Off = only shown when you are logged in.'),
       side(w.stats)),
+    servicesSection(w, side),
     section('Docker containers',
       S.info.docker ? null : el('p', { class: 'warn small' }, 'Docker socket is not mounted in the container — see README.'),
       toggle('Show container list', w.docker.enabled, reload((v) => (w.docker.enabled = v))),
       toggle('Hide stopped containers', w.docker.hideStopped, reload((v) => (w.docker.hideStopped = v))),
       toggle('Visible without logging in', w.docker.public, reload((v) => (w.docker.public = v))),
       side(w.docker)));
+}
+
+// ------------------------------------------------------------------ Services widget
+const SV_TYPES = {
+  http: ['Web page', 'globe'], tcp: ['Port', 'plug'], ping: ['Ping', 'wifi'],
+  kuma: ['Uptime Kuma', ''], proxmox: ['Proxmox', ''], ha: ['Home Assistant', ''],
+};
+const svSummary = (m) => ({
+  http: m.target, tcp: m.target, ping: m.target,
+  kuma: `${m.url || '—'} · status page “${m.slug || '?'}”${m.only ? ` · only: ${m.only}` : ''}`,
+  proxmox: `${m.url || '—'}${m.only ? ` · only: ${m.only}` : ''}`,
+  ha: `${m.url || '—'} · ${String(m.entities || '').split(/[\s,]+/).filter(Boolean).length} entities`,
+}[m.type] || '');
+
+function servicesSection(w, side) {
+  if (!w.services) w.services = { enabled: false, side: 'left', title: 'Services', items: [] };
+  const sv = w.services;
+  const list = el('div', { class: 'sv-edit-list' });
+  const apply = () => { save(); render(); setTimeout(() => loadServices(true), 900); };
+  const draw = () => list.replaceChildren(...(sv.items.length ? sv.items.map((m, i) => el('div', { class: `sv-edit${m.enabled === false ? ' off' : ''}` },
+    el('span', { class: 'sv-type' }, SV_TYPES[m.type] ? SV_TYPES[m.type][0] : m.type),
+    el('div', { class: 'grow' }, el('b', {}, m.name || SV_TYPES[m.type][0]), el('div', { class: 'muted small' }, svSummary(m))),
+    el('button', { class: 'icon-btn tiny', title: 'Move up', disabled: i === 0, onclick: () => { sv.items.splice(i - 1, 0, sv.items.splice(i, 1)[0]); draw(); apply(); } }, '↑'),
+    el('button', { class: 'btn small', onclick: () => editService(m, (nm) => { sv.items[i] = nm; draw(); apply(); }) }, 'Edit'),
+    el('button', { class: 'icon-btn tiny', title: 'Remove', onclick: async () => { if (!(await confirmBox(`Remove “${m.name || SV_TYPES[m.type][0]}”?`, 'Remove'))) return; sv.items.splice(i, 1); draw(); apply(); } }, svg(ICONS.x))))
+    : [el('div', { class: 'muted small' }, 'Nothing added yet.')]));
+  draw();
+  const add = (type) => editService({ id: newId(), type, enabled: true }, (nm) => { sv.items.push(nm); if (!sv.enabled) sv.enabled = true; draw(); apply(); drawTab(); });
+  return section('Services',
+    el('p', { class: 'muted small' }, 'Watch things that aren’t app tiles: devices, ports, other servers, or status from Uptime Kuma, Proxmox and Home Assistant. Checks run from the dashboard’s server.'),
+    toggle('Show services widget', sv.enabled, (v) => { sv.enabled = v; apply(); }),
+    el('div', { class: 'grid2' },
+      field('Title', el('input', { value: sv.title || 'Services', onchange: (e) => { sv.title = e.target.value; apply(); } })),
+      side(sv)),
+    list,
+    el('div', { class: 'btn-row' },
+      el('button', { class: 'btn small', onclick: () => add('http') }, svg(ICONS.plus), 'Check'),
+      el('button', { class: 'btn small', onclick: () => add('kuma') }, svg(ICONS.plus), 'Uptime Kuma'),
+      el('button', { class: 'btn small', onclick: () => add('proxmox') }, svg(ICONS.plus), 'Proxmox'),
+      el('button', { class: 'btn small', onclick: () => add('ha') }, svg(ICONS.plus), 'Home Assistant')));
+}
+
+function editService(orig, onSave) {
+  const m = JSON.parse(JSON.stringify(orig));
+  const isNew = !orig.name && !orig.target && !orig.url;
+  const inp = (key, attrs = {}) => el('input', { value: m[key] || '', ...attrs, oninput: (e) => (m[key] = e.target.value.trim()) });
+  const area = (key, attrs = {}) => el('textarea', { rows: 3, ...attrs, oninput: (e) => (m[key] = e.target.value) }, m[key] || '');
+  const result = el('div', { class: 'sv-test small' });
+  const fields = el('div', {});
+  const drawFields = () => {
+    const T = m.type;
+    const PH = { http: 'http://192.168.1.20:8080', tcp: '192.168.1.20:445', ping: '192.168.1.20' };
+    const HELP = {
+      http: 'Up when the page answers with any HTTP code below 500. Self-signed certificates are fine.',
+      tcp: 'Up when a TCP connection to host:port opens. SSH 22, SMB 445, RDP 3389, MQTT 1883, Postgres 5432…',
+      ping: 'Up when the host answers ping. Printers, switches, access points, cameras, UPS cards.',
+    };
+    if (['http', 'tcp', 'ping'].includes(T)) {
+      fields.replaceChildren(
+        field('Check by', select([['http', 'Web page (HTTP)'], ['tcp', 'Port (TCP)'], ['ping', 'Ping (ICMP)']], T, (v) => { m.type = v; drawFields(); })),
+        el('div', { class: 'grid2' },
+          field('Name', inp('name', { placeholder: 'Printer' })),
+          field(T === 'http' ? 'Address' : T === 'tcp' ? 'Host and port' : 'Host or IP', inp('target', { placeholder: PH[T] }))),
+        el('p', { class: 'muted small' }, HELP[T]));
+    } else if (T === 'kuma') {
+      fields.replaceChildren(
+        el('p', { class: 'muted small' }, 'Reads one of your Uptime Kuma status pages, so no login is needed. Create one in Uptime Kuma under Status Pages, add the monitors you want, and use its slug (the last part of its address).'),
+        el('div', { class: 'grid2' },
+          field('Uptime Kuma address', inp('url', { placeholder: 'http://192.168.1.12:3001' })),
+          field('Status page slug', inp('slug', { placeholder: 'home' }))),
+        el('div', { class: 'grid2' },
+          field('Heading', inp('name', { placeholder: 'Uptime Kuma' })),
+          field('Only these monitors (optional)', inp('only', { placeholder: 'Plex, NAS, Router' }))));
+    } else if (T === 'proxmox') {
+      if (m.nodes === undefined) m.nodes = true;
+      if (m.stopped === undefined) m.stopped = true;
+      fields.replaceChildren(
+        el('p', { class: 'muted small' }, 'Shows nodes, VMs and LXC containers. In Proxmox: Datacenter → Permissions → API Tokens → Add. Give the token the PVEAuditor role on / (read-only), and untick “Privilege Separation” or give the token itself that role.'),
+        el('div', { class: 'grid2' },
+          field('Proxmox address', inp('url', { placeholder: 'https://192.168.1.10:8006' })),
+          field('Heading', inp('name', { placeholder: 'Proxmox' }))),
+        field('API token', inp('token', { type: 'password', autocomplete: 'off', placeholder: 'root@pam!dashboard=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' }), 'Token ID and secret together: user@realm!tokenname=secret'),
+        field('Only these VMs / LXCs (optional)', inp('only', { placeholder: 'names or IDs: plex, 101, homeassistant' })),
+        el('div', { class: 'grid2' },
+          toggle('Show nodes', m.nodes !== false, (v) => (m.nodes = v)),
+          toggle('Show stopped VMs / LXCs', m.stopped !== false, (v) => (m.stopped = v))));
+    } else if (T === 'ha') {
+      fields.replaceChildren(
+        el('p', { class: 'muted small' }, 'Shows the state of Home Assistant entities, such as a UPS, sensors or switches. Create a token in Home Assistant: your profile → Security → Long-lived access tokens.'),
+        el('div', { class: 'grid2' },
+          field('Home Assistant address', inp('url', { placeholder: 'http://192.168.1.12:8123' })),
+          field('Heading', inp('name', { placeholder: 'Home Assistant' }))),
+        field('Long-lived access token', inp('token', { type: 'password', autocomplete: 'off' })),
+        field('Entities', area('entities', { placeholder: 'sensor.ups_load\nsensor.ups_battery_charge\nbinary_sensor.front_door' }), 'One per line (Settings → Entities in Home Assistant shows the IDs).'),
+        field('Also count as down when the state is (optional)', inp('down', { placeholder: 'off, on_battery' }), '“unavailable” and “unknown” always count as down.'));
+    }
+  };
+  drawFields();
+  const test = async (btn) => {
+    btn.disabled = true; result.className = 'sv-test small muted'; result.textContent = 'Checking…';
+    try {
+      const r = await api('POST', `/api/u/${S.slug}/services/test`, m);
+      if (r.error) { result.className = 'sv-test small err'; result.textContent = r.error; }
+      else {
+        result.className = 'sv-test small';
+        result.replaceChildren(...(r.rows.length ? r.rows.map((x) => el('div', { class: 'sv', 'data-state': x.state || '' }, el('i', { class: 'dk-dot' }), el('span', { class: 'dk-n' }, x.name), el('span', { class: 'dk-s muted' }, [x.value, x.state === 'down' ? x.detail : x.ms != null ? `${x.ms} ms` : x.detail].filter(Boolean).join(' · ')))) : [el('div', { class: 'muted' }, 'Connected, but nothing matched.')]));
+      }
+    } catch (e) { result.className = 'sv-test small err'; result.textContent = e.message; }
+    btn.disabled = false;
+  };
+  const md = modal({
+    title: isNew ? `Add ${SV_TYPES[m.type][0].toLowerCase() === 'web page' ? 'a check' : SV_TYPES[m.type][0]}` : `Edit ${orig.name || SV_TYPES[orig.type][0]}`,
+    body: [fields, toggle('Enabled', m.enabled !== false, (v) => (m.enabled = v)), result],
+    actions: [
+      el('button', { class: 'btn left', onclick: (e) => test(e.currentTarget) }, 'Test'),
+      el('button', { class: 'btn', onclick: () => md.close() }, 'Cancel'),
+      el('button', { class: 'btn primary', onclick: () => {
+        if (['http', 'tcp', 'ping'].includes(m.type) && !m.target) return toast('Enter what to check', 'warn');
+        if (['kuma', 'proxmox', 'ha'].includes(m.type) && !m.url) return toast('Enter the address', 'warn');
+        if (['http', 'tcp', 'ping'].includes(m.type) && !m.name) m.name = m.target;
+        onSave(m); md.close();
+      } }, isNew ? 'Add' : 'Save'),
+    ],
+  });
 }
 
 function stationSection(wx) {

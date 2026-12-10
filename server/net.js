@@ -79,4 +79,4 @@ function cached(ttlMs) {
 // True when a host is one of the HOST_OVERRIDES domains (or a subdomain of one), i.e. served at home.
 const isOverridden = (host) => { const h = String(host || '').toLowerCase(); return OVERRIDES.some((x) => h === x.domain || h.endsWith('.' + x.domain)); };
 
-module.exports = { request, getJson, cached, isOverridden };
+module.exports = { request, getJson, cached, isOverridden, lookup };
