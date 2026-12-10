@@ -4,8 +4,8 @@
 # After the first deploy:
 #   1. Open http://SERVER:8080/me → click the 🔒 at the top and log in with ADMIN_PASSWORD.
 #   2. Settings → Account → set a Page password, and turn on "Private page" so it needs the password even to view.
-#   3. Open /boss and do the same with the boss's password (as admin you can set it for them),
-#      or let them set their own on first login.
+#   3. Open /boss and do the same with a starting password for your boss. They log in with it
+#      (🔒 button) and can change it themselves under Settings → Account.
 #   Keep ADMIN_PASSWORD to yourself: it can edit every page and add or remove pages.
 services:
   jarvis:
