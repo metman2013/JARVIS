@@ -19,6 +19,7 @@ services:
       - HOST_IP=192.168.1.12                   # used to build links for Docker containers (http://HOST_IP:port)
       - INITIAL_USERS=me:Me:jarvis,wife:Wife:floral   # first run only: address:Name:theme,…  → /me and /wife
       - DEFAULT_USER=                          # optional: send home.koeble.dev/ straight to this page (e.g. me)
+      - HOST_OVERRIDES=koeble.dev:192.168.1.12      # status checks for *.koeble.dev go straight to Caddy (domain:IP,…)
       - DISK_PATHS=System:/host/root           # disks for the stats widget, Label:/path,… (paths inside the container)
       # - DOCKER_HOST=tcp://docker-socket-proxy:2375   # optional: use a socket proxy instead of the socket mount
     volumes:

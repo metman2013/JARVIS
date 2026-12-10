@@ -26,6 +26,7 @@ A self-hosted home dashboard to replace Heimdall. Each person gets their own pag
    | `DEFAULT_USER` | Optional. If set, `home.koeble.dev/` goes straight to that page instead of the "Who's here?" picker. |
    | `TZ` | Your time zone. |
    | `DISK_PATHS` | Disks for the stats widget, as `Label:/path` (paths inside the container), for example `System:/host/root,Media:/host/media` (and mount `/mnt/media:/host/media:ro`). |
+   | `HOST_OVERRIDES` | `koeble.dev:192.168.1.12` sends status checks for that domain and all its subdomains straight to Caddy. Use this when apps are linked by domain and the container can't resolve or reach them. |
    | `HOST_NAME` | Optional name shown on the stats widget. |
 4. To import from Heimdall with its exact icons, uncomment the `/heimdall` volume and point it at Heimdall's config folder (the folder that contains `www/app.sqlite`).
 5. Deploy, then open `http://192.168.1.12`.
@@ -74,7 +75,8 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
   - **Pages** (admin): add, rename or delete pages, or copy one page's apps to a new page.
 - **Calendar**: in Google Calendar, go to Settings → your calendar → **Integrate calendar** → **Secret address in iCal format** (it ends in `/private-…/basic.ics`). The "Public address" gives HTTP 401 unless the calendar is public.
 - **Ambient Weather station**: Settings → Widgets → **Personal weather station**. Paste the API key and Application key from ambientweather.net → Account → API Keys. Live readings (temperature, wind and gust, rain, pressure, UV, indoor) replace the current conditions. The forecast still comes from Open-Meteo. The keys are never sent to people viewing the page without edit rights.
-- **Red status dots on apps that work**: the check runs from inside the container. Settings → Apps & Docker → **Check all apps now** shows the reason for each one. Common fixes are: use the LAN IP instead of a Tailscale or MagicDNS name, set `network_mode: host`, or turn the check off for that app.
+- **Status dots**: apps that match a Docker container (chosen in the app editor, or matched automatically by name or image) show the container's state. Other apps are checked over the web from inside the container.
+- **Red status dots on apps that work**: the web check runs from inside the container. Settings → Apps & Docker → **Check all apps now** shows the reason for each one. Common fixes are: use the LAN IP instead of a Tailscale or MagicDNS name, set `network_mode: host`, or turn the check off for that app.
 - **Container labels** (optional) override the guesses: `jarvis.name`, `jarvis.url`, `jarvis.icon`. Homepage-style `homepage.name`, `homepage.href` and `homepage.icon` labels also work.
 
 ## Development

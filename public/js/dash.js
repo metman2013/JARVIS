@@ -596,7 +596,7 @@ function renderDocker() {
 
 // ---- status bar
 function statusbar() {
-  return el('footer', { class: 'statusbar' }, el('span', { class: 'sb-status' }), el('span', { class: 'sb-right muted', title: 'Version · build' }, `v${S.info.version} · ${S.info.build}`));
+  return el('footer', { class: 'statusbar' }, el('span', { class: 'sb-status' }), el('span', { class: 'sb-right muted', title: `Commit ${S.info.build.sha}` }, `build ${S.info.build.number}`));
 }
 
 // ------------------------------------------------------------------ apps
@@ -884,15 +884,16 @@ export async function editApp(id, intoFolder = null) {
       field('Tile color', el('div', { class: 'inline' }, colorI, el('button', { class: 'btn small', onclick: () => { a.color = ''; drawPreview(); } }, 'None'))),
       field('Folder', select([['', '— None (main grid) —'], ...folders.map((f) => [f.id, f.name])], cur, (v) => (folderSel = v)))),
     field('Description', el('input', { value: a.description || '', placeholder: 'Optional subtitle / tooltip', oninput: (e) => (a.description = e.target.value) })),
-    containers.length ? field('Linked Docker container', select([['', '— None —'], ...containers.map((c) => [c.name, `${c.name}  (${c.state})`])], a.container || '', (v) => {
-      a.container = v;
+    containers.length ? field('Status from Docker container', select([['', 'Automatic — match by name'], ['__none', 'None — check the web address'], ...containers.map((c) => [c.name, `${c.name}  (${c.state})`])], a.container || (a.autoContainer === false ? '__none' : ''), (v) => {
+      a.autoContainer = v !== '__none';
+      a.container = v === '__none' ? '' : v;
       const c = containers.find((x) => x.name === v);
       if (c) {
         if (!a.name) { a.name = c.title; nameI.value = c.title; }
         if (!a.url && c.url) { a.url = c.url; urlI.value = c.url; }
         if (!a.icon && c.icon) setIcon(c.icon);
       }
-    }), 'Shows the container state on the tile.') : null,
+    }), 'A running container shows as online. “Automatic” picks a container whose name matches this app.') : null,
     el('div', { class: 'grid2' },
       toggle('Online status check', a.ping !== false, (v) => (a.ping = v)),
       field('Open in', select([['', 'Default'], ['new', 'New tab'], ['same', 'Same tab']], a.newTab === true ? 'new' : a.newTab === false ? 'same' : '', (v) => { if (v === '') delete a.newTab; else a.newTab = v === 'new'; }))));
@@ -941,14 +942,14 @@ function applyStatus() {
     if (!s) continue;
     let state = '';
     if (s.container) state = s.container.state === 'running' ? (s.container.health === 'unhealthy' ? 'warn' : 'up') : 'down';
-    if ('up' in s) state = !s.up ? 'down' : state === 'down' ? 'down' : state || 'up';
+    else if ('up' in s) state = s.up ? 'up' : 'down';
     if (!state) continue;
     total++;
     if (state === 'up') up++; else down.push(a.name);
     if (S.cfg.appearance.statusDots === false) continue;
     $$(`[data-dot="${CSS.escape(a.id)}"]`).forEach((d) => {
       d.dataset.state = state;
-      d.title = [s.code ? `HTTP ${s.code}` : s.error || '', s.ms != null ? `${s.ms} ms` : '', s.container ? `container: ${s.container.state}` : ''].filter(Boolean).join(' · ');
+      d.title = [s.code ? `HTTP ${s.code}` : s.error || '', s.ms != null ? `${s.ms} ms` : '', s.container ? `container ${s.container.name}: ${s.container.status || s.container.state}` : ''].filter(Boolean).join(' · ');
     });
   }
   // Folder dot: warn if anything inside is down

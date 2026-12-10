@@ -278,11 +278,10 @@ function statusSection() {
     for (const app of allAppObjs()) {
       const r = st[app.id] || {};
       const checked = 'up' in r || r.container;
-      const down = ('up' in r && !r.up) || (r.container && r.container.state !== 'running');
-      const why = [
-        'up' in r ? (r.code ? `HTTP ${r.code}${r.ms != null ? ` · ${r.ms} ms` : ''}` : r.error || '') : app.ping === false ? 'check off' : 'no http(s) link',
-        r.container ? `container ${r.container.state}` : '',
-      ].filter(Boolean).join(' · ');
+      const down = r.container ? r.container.state !== 'running' : ('up' in r && !r.up);
+      const why = r.container
+        ? `container “${r.container.name}” ${r.container.state}${r.container.auto ? ' (matched by name)' : ''}`
+        : 'up' in r ? (r.code ? `HTTP ${r.code}${r.ms != null ? ` · ${r.ms} ms` : ''}` : r.error || '') : app.ping === false ? 'check off' : 'no http(s) link';
       rows.push({ down, checked, node: el('div', { class: `status-row ${checked ? (down ? 'down' : 'up') : ''}` },
         el('i'), el('div', { class: 'grow' }, el('b', {}, app.name), el('div', { class: 'muted small' }, app.url || '')),
         el('div', { class: 'why' }, why,
@@ -295,7 +294,7 @@ function statusSection() {
   };
   return section('Online status dots',
     toggle('Show online/offline dots on apps', a.statusDots !== false, (v) => { a.statusDots = v; save(); render(); }),
-    el('p', { class: 'muted small' }, 'The check runs from the dashboard container, not your browser. If an app works for you but shows red here, the usual reasons are: a host name the container can’t look up (Tailscale MagicDNS or local-only DNS), a Tailscale-only address, or a firewall blocking Docker from reaching the host’s own IP. Fix: use the LAN IP in the link, set network_mode: host in the stack, or turn the check off for that app.'),
+    el('p', { class: 'muted small' }, 'Apps that match a Docker container (linked in the app editor, or matched by name) use the container’s state. Others are checked over the web from the dashboard container. If a domain like app.example.com works for you but shows red, the container probably can’t resolve it or reach Caddy: set HOST_OVERRIDES=example.com:<Caddy IP> in the stack.'),
     el('button', { class: 'btn small', onclick: (e) => run(e.currentTarget) }, 'Check all apps now'),
     list);
 }

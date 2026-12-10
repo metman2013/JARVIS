@@ -43,7 +43,7 @@
           el('div', { class: `avatar ${['jarvis', 'floral', 'midnight', 'daylight'].includes(u.theme) ? u.theme : 'other'}` },
             u.private ? el('span', { class: 'lock' }, '🔒') : null, (u.name || u.slug).slice(0, 1).toUpperCase()),
           el('b', {}, u.name), el('span', { class: 'muted small' }, `/${u.slug}`)))),
-        el('div', { class: 'foot' }, `Add pages from any dashboard: Settings → Pages · v${info.version}`));
+        el('div', { class: 'foot' }, `Add pages from any dashboard: Settings → Pages · build ${info.build.number}`));
     } catch (e) { app.append(el('h1', {}, 'Dashboard unavailable'), el('p', {}, e.message)); }
   </script>
 </body>

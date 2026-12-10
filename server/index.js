@@ -19,7 +19,7 @@ const PORT = +process.env.PORT || 80;
 const PUBLIC = path.join(__dirname, '..', 'public');
 const DEFAULT_USER = process.env.DEFAULT_USER || '';
 const HOST_IP = process.env.HOST_IP || '';
-const BUILD = (process.env.BUILD_SHA || 'dev').slice(0, 7);
+const BUILD = { number: process.env.BUILD_NUMBER || 'dev', sha: (process.env.BUILD_SHA || 'dev').slice(0, 7) };
 
 store.seed();
 const app = express();
@@ -37,7 +37,7 @@ app.use('/static', express.static(PUBLIC, { setHeaders: revalidate }));
 app.use('/uploads', express.static(store.DIRS.uploads, { maxAge: '30d', setHeaders: noScript }));
 app.use('/icons', express.static(store.DIRS.icons, { maxAge: '30d', setHeaders: noScript }));
 app.use('/themes', express.static(store.DIRS.themes, { setHeaders: revalidate }), express.static(path.join(PUBLIC, 'themes'), { setHeaders: revalidate }));
-app.get('/health', (req, res) => res.json({ ok: true, version: pkg.version, build: BUILD }));
+app.get('/health', (req, res) => res.json({ ok: true, build: BUILD.number, commit: BUILD.sha }));
 app.get('/favicon.ico', (req, res) => res.sendFile(path.join(PUBLIC, 'favicon.svg')));
 
 // ---------- helpers
@@ -249,6 +249,27 @@ async function checkUrl(url) {
   }
 }
 const ping = (url, fresh) => (fresh ? checkUrl(url) : pingCache(url, () => checkUrl(url)));
+// Match an app to a container by name/title/image when it isn't linked explicitly.
+const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function matchContainer(app, containers) {
+  if (app.container) return containers.find((c) => c.name === app.container) || null;
+  if (app.autoContainer === false) return null;
+  const keys = new Set([norm(app.name)]);
+  if (app.icon && app.icon.startsWith('di:')) keys.add(norm(app.icon.slice(3)));
+  try { const h = new URL(app.url).hostname.split('.'); if (h.length > 2 && !/^\d+$/.test(h[0])) keys.add(norm(h[0])); } catch {}
+  let best = null, score = 0;
+  for (const c of containers) {
+    const fields = [norm(c.name), norm(c.title), norm((c.image || '').split('@')[0].split(':')[0].split('/').pop())];
+    for (const k of keys) {
+      if (k.length < 3) continue;
+      for (const f of fields) {
+        const sc = f === k ? 3 : f.startsWith(k) || k.startsWith(f) && f.length >= 4 ? 2 : f.includes(k) ? 1 : 0;
+        if (sc > score) { score = sc; best = c; }
+      }
+    }
+  }
+  return best;
+}
 app.get('/api/u/:slug/status', loadUser, requireView, wrap(async (req, res) => {
   const apps = [];
   for (const it of req.user.items) {
@@ -257,13 +278,17 @@ app.get('/api/u/:slug/status', loadUser, requireView, wrap(async (req, res) => {
   const out = {};
   const fresh = req.query.fresh === '1' && auth.canEdit(req, req.user);
   let containers = null;
-  if (apps.some((a) => a.container)) { try { containers = await docker.listContainers(); } catch {} }
+  try { containers = await docker.listContainers(); } catch {}
   await Promise.all(apps.map(async (a) => {
     const s = {};
-    if (a.ping !== false && /^https?:\/\//.test(a.url || '')) Object.assign(s, await ping(a.url, fresh));
-    if (a.container && containers) {
-      const c = containers.find((x) => x.name === a.container);
-      s.container = c ? { state: c.state, status: c.status, health: c.health } : { state: 'missing' };
+    const c = containers ? matchContainer(a, containers) : null;
+    if (c) {
+      // A known container decides the status; no web request needed.
+      s.container = { name: c.name, state: c.state, status: c.status, health: c.health, auto: !a.container };
+    } else if (a.container && containers) {
+      s.container = { name: a.container, state: 'missing' };
+    } else if (a.ping !== false && /^https?:\/\//.test(a.url || '')) {
+      Object.assign(s, await ping(a.url, fresh));
     }
     out[a.id] = s;
   }));
@@ -338,7 +363,7 @@ app.get('/:slug/', (req, res) => res.redirect(301, '/' + req.params.slug));
 app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
 
 app.listen(PORT, () => {
-  console.log(`[jarvis] v${pkg.version} (build ${BUILD}) listening on :${PORT}`);
+  console.log(`[jarvis] build ${BUILD.number} (${BUILD.sha}) listening on :${PORT}`);
   console.log(`[jarvis] pages: ${store.listUsers().map((u) => '/' + u.slug).join(', ')}`);
   if (!auth.adminConfigured()) console.log('[jarvis] WARNING: ADMIN_PASSWORD not set — all pages without their own password are editable by anyone.');
   console.log(`[jarvis] docker: ${docker.available() ? 'connected' : 'not available'}; heimdall import folder: ${heimdall.status().mounted ? 'found' : 'not mounted'}`);

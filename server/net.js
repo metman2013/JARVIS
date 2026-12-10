@@ -2,6 +2,22 @@
 // Minimal HTTP(S) client with redirects, timeouts, size limits and optional self-signed TLS.
 const http = require('http');
 const https = require('https');
+const dns = require('dns');
+
+// HOST_OVERRIDES="koeble.dev:192.168.1.12" — send a domain and all its subdomains to a fixed IP (e.g. your
+// Caddy box) when the dashboard checks or fetches them. TLS still uses the real host name.
+const OVERRIDES = (process.env.HOST_OVERRIDES || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+  const i = x.lastIndexOf(':');
+  return { domain: x.slice(0, i).toLowerCase().replace(/^\*\./, ''), ip: x.slice(i + 1) };
+}).filter((o) => o.domain && o.ip);
+function lookup(hostname, opts, cb) {
+  if (typeof opts === 'function') { cb = opts; opts = {}; }
+  const h = String(hostname).toLowerCase();
+  const o = OVERRIDES.find((x) => h === x.domain || h.endsWith('.' + x.domain));
+  if (!o) return dns.lookup(hostname, opts, cb);
+  const family = o.ip.includes(':') ? 6 : 4;
+  return opts && opts.all ? cb(null, [{ address: o.ip, family }]) : cb(null, o.ip, family);
+}
 
 function request(url, { method = 'GET', timeout = 8000, maxBytes = 5e6, insecure = true, headers = {}, redirects = 4 } = {}) {
   return new Promise((resolve, reject) => {
@@ -13,6 +29,7 @@ function request(url, { method = 'GET', timeout = 8000, maxBytes = 5e6, insecure
     const req = lib.request(u, {
       method,
       rejectUnauthorized: !insecure,
+      lookup,
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; JarvisDashboard/1.0)', Accept: '*/*', ...headers },
     }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {

@@ -6,10 +6,12 @@ LABEL org.opencontainers.image.title="JARVIS Dashboard" \
 
 WORKDIR /app
 ARG GIT_SHA=dev
+ARG BUILD_NUMBER=dev
 ENV NODE_ENV=production \
     PORT=80 \
     DATA_DIR=/data \
-    BUILD_SHA=$GIT_SHA
+    BUILD_SHA=$GIT_SHA \
+    BUILD_NUMBER=$BUILD_NUMBER
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
