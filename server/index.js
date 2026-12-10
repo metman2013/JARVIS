@@ -108,13 +108,17 @@ app.post('/api/users', requireAdmin, (req, res) => {
   if (store.getUser(slug)) return res.status(409).json({ error: 'That page already exists' });
   const cfg = store.defaultConfig(slug, req.body.name || slug, req.body.theme || 'midnight');
   const src = req.body.cloneFrom && store.getUser(req.body.cloneFrom);
-  if (src) cfg.items = JSON.parse(JSON.stringify(src.items));
+  if (src && auth.canView(req, src)) cfg.items = JSON.parse(JSON.stringify(src.items));
   if (req.body.password) cfg.passwordHash = auth.hashPassword(req.body.password);
   store.saveUser(cfg);
   res.json(publicUser(cfg));
 });
-app.delete('/api/users/:slug', requireAdmin, loadUser, (req, res) => res.json({ ok: store.deleteUser(req.user.slug) }));
-app.post('/api/users/:slug/rename', requireAdmin, loadUser, (req, res) => {
+// A page with its own password can only be deleted or renamed by someone logged in to it (or a real
+// admin login / trusted network) — this matters when ADMIN_PASSWORD is unset and everyone counts as admin.
+const requireOwnerIfLocked = (req, res, next) => (!req.user.passwordHash || auth.canEdit(req, req.user)
+  ? next() : res.status(401).json({ error: `“${req.user.name || req.user.slug}” has its own password: log in to that page first` }));
+app.delete('/api/users/:slug', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => res.json({ ok: store.deleteUser(req.user.slug) }));
+app.post('/api/users/:slug/rename', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => {
   const nu = store.renameUser(req.user.slug, String(req.body.slug || '').toLowerCase().trim());
   if (!nu) return res.status(400).json({ error: 'Invalid or taken name' });
   res.json(publicUser(nu));
@@ -130,6 +134,8 @@ app.get('/api/u/:slug/me', loadUser, (req, res) => {
     loggedIn: s.admin || s.users.includes(req.user.slug),
     adminConfigured: auth.adminConfigured(),
     hasPassword: !!req.user.passwordHash,
+    // PAGE_PASSWORD_PROMPT=true: ask whoever opens a page that has no password yet to create one
+    promptPassword: /^(1|true|yes|on)$/i.test(process.env.PAGE_PASSWORD_PROMPT || '') && !req.user.passwordHash && auth.canEdit(req, req.user),
     private: req.user.private,
     name: req.user.name,
     theme: req.user.theme,

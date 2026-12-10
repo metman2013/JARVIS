@@ -16,10 +16,11 @@ A self-hosted home dashboard to replace Heimdall. Each person gets their own pag
 
 1. **Stop and remove the Heimdall container** first, because it is using port 80. Leave its config folder alone so you can import from it.
 2. Portainer → **Stacks → Add stack** → name it `jarvis`.
-3. Paste in [`docker-compose.yml`](docker-compose.yml) and edit the environment. For a work or shared network, use [`docker-compose.work.yml`](docker-compose.work.yml) instead. It trusts no network, requires the admin password, and gives each person a page locked with their own password.
+3. Paste in [`docker-compose.yml`](docker-compose.yml) and edit the environment. For a work or shared network, use [`docker-compose.work.yml`](docker-compose.work.yml) instead. It trusts no network and has no admin password. Each page asks for a password the first time it's opened, and a locked page can only be edited, renamed or deleted by someone logged in to it.
    | Variable | What it does |
    |---|---|
    | `ADMIN_PASSWORD` | Unlocks editing on every page from anywhere. Without it (and without page passwords), anyone who can open a page can edit it. |
+   | `PAGE_PASSWORD_PROMPT` | `true`: when a page with no password is opened, it asks for one to be created. Used by the work stack. |
    | `TRUSTED_NETWORKS` | Addresses that can edit without any password, for example `192.168.0.0/16,10.0.0.0/8,100.64.0.0/10` (your LAN plus Tailscale). `*` trusts everyone. Settings → Security shows the address the dashboard sees for you. |
    | `HOST_IP` | `192.168.1.12`. Used to build links for Docker containers. |
    | `INITIAL_USERS` | Pages to create on first start, as `address:Name:theme`, for example `me:Me:jarvis,wife:Wife:floral`. |

@@ -27,6 +27,37 @@ async function boot() {
   bootSequence();
   startTimers();
   document.body.classList.remove('loading');
+  if (S.me.promptPassword) setTimeout(firstPasswordPrompt, 600);
+}
+
+// First visit to a page with no password (PAGE_PASSWORD_PROMPT=true): ask its owner to lock it.
+function firstPasswordPrompt() {
+  const pw = el('input', { type: 'password', placeholder: 'New password', autocomplete: 'new-password' });
+  const pw2 = el('input', { type: 'password', placeholder: 'Type it again', autocomplete: 'new-password' });
+  let priv = false;
+  const go = async () => {
+    if (pw.value.length < 4) return toast('Use at least 4 characters', 'warn');
+    if (pw.value !== pw2.value) { toast('The passwords don’t match', 'warn'); return pw2.select(); }
+    try {
+      await api('POST', `/api/u/${slug}/password`, { password: pw.value });
+      if (priv) { await api('PUT', `/api/u/${slug}`, { private: true }); S.cfg.private = true; }
+      Object.assign(S.me, { hasPassword: true, loggedIn: true, promptPassword: false });
+      toast('Page locked — only you can change it now', 'ok'); m.close();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  pw2.addEventListener('keydown', (e) => e.key === 'Enter' && go());
+  const m = modal({
+    title: `Lock ${S.me.name}’s page`, className: 'small',
+    body: [
+      el('p', { class: 'muted' }, 'This page has no password yet, so anyone who opens it can change it. Create one now. You’ll use it with the 🔒 button to make changes, and you can change it later in Settings → Account.'),
+      el('div', { style: { display: 'grid', gap: '10px', margin: '12px 0' } }, pw, pw2),
+      toggle('Private: also need the password just to view this page', false, (v) => (priv = v)),
+    ],
+    actions: [
+      el('button', { class: 'btn', onclick: () => m.close() }, 'Not now'),
+      el('button', { class: 'btn primary', onclick: go }, 'Set password'),
+    ],
+  });
 }
 
 function loginScreen() {

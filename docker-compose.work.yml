@@ -1,34 +1,37 @@
-# Work deployment: every page is locked behind its own password, and nobody is trusted by network.
+# Work deployment: no admin password and no trusted networks. Each person locks their own page with their own password.
 # Portainer: Stacks → Add stack → paste this (Web editor), or "Repository" with compose path docker-compose.work.yml.
 #
-# After the first deploy:
-#   1. Open http://SERVER:8080/me → click the 🔒 at the top and log in with ADMIN_PASSWORD.
-#   2. Settings → Account → set a Page password, and turn on "Private page" so it needs the password even to view.
-#   3. Open /boss and do the same with a starting password for your boss. They log in with it
-#      (🔒 button) and can change it themselves under Settings → Account.
-#   Keep ADMIN_PASSWORD to yourself: it can edit every page and add or remove pages.
+# Right after the first deploy (until a page has a password, anyone who can reach it can change it):
+#   1. Open http://SERVER/me — it asks you to create a password for the page (and optionally make it private).
+#   2. Your boss opens http://SERVER/boss and creates their own.
+#   Afterwards, use the 🔒 button at the top of a page to log in to it. Change it in Settings → Account.
+#   A page with a password can only be edited, renamed or deleted by someone logged in to it.
+#   Forgot a password? Set ADMIN_PASSWORD below, redeploy, log in with it to reset it, then remove it again.
 services:
   jarvis:
     image: ghcr.io/metman2013/jarvis:latest
-    container_name: jarvis-work
+    container_name: jarvis
     restart: unless-stopped
+    # If status dots show apps as offline that are really up, remove "ports:" and use: network_mode: host
     ports:
-      - "8080:80"                              # change 8080 if it's taken; put HTTPS (Caddy, IIS, nginx…) in front if others reach it
+      - "80:80"
     environment:
       - TZ=America/Chicago                     # your time zone (clock, calendar)
-      - ADMIN_PASSWORD=change-me-to-something-long   # REQUIRED here: without it everyone is admin
+      - PAGE_PASSWORD_PROMPT=true              # a page without a password asks to create one when opened
       - TRUSTED_NETWORKS=                      # leave EMPTY at work: a trusted network edits every page with no password
+      # - ADMIN_PASSWORD=                      # leave unset; only for recovering a forgotten page password
+      - HOST_IP=                               # this server's IP, used to build links for Docker containers (http://HOST_IP:port)
       - INITIAL_USERS=me:Me:jarvis,boss:Boss:midnight   # first run only: address:Name:theme,… → /me and /boss
       - DEFAULT_USER=                          # optional: send the bare address straight to one page
       # - HOST_OVERRIDES=corp.example.com:10.0.0.5   # optional: internal domains to send straight to an IP for status checks
-      # - HOST_IP=10.0.0.5                     # only needed with the Docker socket below (builds container links)
+      - DISK_PATHS=System:/host/root           # disks for the stats widget, Label:/path,… (paths inside the container)
     volumes:
-      - jarvis-work-data:/data                 # pages, passwords (hashed), uploads, icons: back this up
-      # Optional, only if this is your own server and you want those widgets:
-      # - /var/run/docker.sock:/var/run/docker.sock:ro   # Docker widget + container status dots
-      # - /proc:/host/proc:ro                  # CPU / RAM / network stats widget
-      # - /:/host/root:ro                      # disk usage in the stats widget
-      #   …and add: - DISK_PATHS=System:/host/root
+      - jarvis-work-data:/data                     # pages, passwords (hashed), uploads, icons: back this up
+      - /var/run/docker.sock:/var/run/docker.sock:ro   # Docker widget + container status dots (read-only)
+      - /proc:/host/proc:ro                        # host CPU / RAM / network stats
+      - /:/host/root:ro                            # host disk usage (only statfs is used)
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"   # optional auto-update with Watchtower
 
 volumes:
   jarvis-work-data:
