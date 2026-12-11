@@ -64,6 +64,8 @@ module.exports = { forecast, geocode };
 // ---- Ambient Weather personal station (https://ambientweather.docs.apiary.io)
 // Needs an API key + Application key from ambientweather.net → Account → API Keys.
 const stationCache = cached(55 * 1000); // Ambient updates once a minute and rate-limits to 1 req/s per key
+const normMac = (m) => String(m || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+const fmtMac = (m) => normMac(m).toUpperCase().replace(/(..)(?!$)/g, '$1:');
 async function ambient({ apiKey, appKey, mac } = {}) {
   if (!apiKey || !appKey) throw new Error('Add your Ambient Weather API key and Application key');
   const devices = await stationCache(`${apiKey}|${appKey}`, async () => {
@@ -77,16 +79,23 @@ async function ambient({ apiKey, appKey, mac } = {}) {
     }
   });
   if (!Array.isArray(devices) || !devices.length) throw new Error('No stations found on this Ambient Weather account');
-  const dev = devices.find((d) => d.macAddress === mac) || devices[0];
+  // Pick the station by MAC address in any format (00:0E:C6:…, 00-0e-c6-…, 000ec6…); empty = the first one.
+  const want = normMac(mac);
+  if (want && want.length !== 12) throw new Error(`“${mac}” is not a MAC address: it should be 12 hex digits, like 00:0E:C6:20:0F:7B`);
+  const dev = want ? devices.find((d) => normMac(d.macAddress) === want) : devices[0];
+  if (!dev) {
+    const list = devices.map((x) => `${(x.info && x.info.name) || 'station'} (${fmtMac(x.macAddress)})`).join(', ');
+    throw new Error(`No station with MAC ${fmtMac(want)} on this account. Found: ${list}`);
+  }
   const d = dev.lastData || {};
   const coords = dev.info && dev.info.coords && dev.info.coords.coords;
   const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
   return {
     name: (dev.info && dev.info.name) || 'Weather station',
-    mac: dev.macAddress,
+    mac: fmtMac(dev.macAddress),
     coords: coords ? { lat: coords.lat, lon: coords.lon } : null,
     updated: d.dateutc || null,
-    devices: devices.map((x) => ({ mac: x.macAddress, name: (x.info && x.info.name) || x.macAddress })),
+    devices: devices.map((x) => ({ mac: fmtMac(x.macAddress), name: (x.info && x.info.name) || x.macAddress })),
     // Always imperial from the API; the browser converts for metric.
     data: {
       temp: num(d.tempf), feels: num(d.feelsLike), dewPoint: num(d.dewPoint), humidity: num(d.humidity),

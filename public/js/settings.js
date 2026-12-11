@@ -331,13 +331,16 @@ function stationSection(wx) {
     try {
       const r = await api('GET', `/api/u/${S.slug}/station`);
       if (r.error) throw new Error(r.error);
-      const pick = r.devices.length > 1 ? field('Station', select(r.devices.map((d) => [d.mac, d.name]), st.mac || r.mac, (v) => { st.mac = v; reloadSt(); })) : null;
+      const pick = r.devices.length > 1 ? field('Stations on this account', select(r.devices.map((d) => [d.mac, `${d.name} — ${d.mac}`]), r.mac, (v) => { st.mac = v; macIn.value = v; reloadSt(); test(); }), 'Pick one to fill in its MAC address.') : null;
       out.replaceChildren(el('div', { class: 'ok' }, `Connected to “${r.name}” — ${r.data.temp}°F, updated ${r.updated ? new Date(r.updated).toLocaleTimeString() : '?'}.`), pick,
         r.coords && (wx.lat == null || !wx.name) ? el('button', { class: 'btn small', onclick: () => { Object.assign(wx, { lat: r.coords.lat, lon: r.coords.lon, name: r.name }); reloadSt(); toast('Forecast location set to the station', 'ok'); } }, 'Use station location for the forecast') : null);
-      if (!st.mac) st.mac = r.mac;
+      if (!st.mac) { st.mac = r.mac; macIn.value = r.mac; }
       reloadSt();
     } catch (e) { out.replaceChildren(el('div', { class: 'err' }, e.message)); }
   };
+  const fmtMac = (m) => { const h = String(m || '').replace(/[^0-9a-f]/gi, '').toUpperCase(); return h.length === 12 ? h.replace(/(..)(?!$)/g, '$1:') : String(m || '').trim(); };
+  const macIn = el('input', { value: st.mac || '', placeholder: '00:0E:C6:20:0F:7B', autocomplete: 'off', spellcheck: false,
+    onchange: (e) => { st.mac = fmtMac(e.target.value); e.target.value = st.mac; save(); test(); } });
   return section('Personal weather station',
     el('p', { class: 'muted small' }, 'Show live readings from your Ambient Weather station (the forecast still comes from Open-Meteo). Create both keys at ambientweather.net → Account → API Keys: an “API Key” and an “Application Key”.'),
     toggle('Use my Ambient Weather station', st.enabled, (v) => { st.enabled = v; reloadSt(); render(); }),
@@ -345,6 +348,7 @@ function stationSection(wx) {
       el('div', { class: 'grid2' },
         field('API key', el('input', { type: 'password', autocomplete: 'off', value: st.apiKey, placeholder: 'API key', onchange: (e) => { st.apiKey = e.target.value.trim(); save(); } })),
         field('Application key', el('input', { type: 'password', autocomplete: 'off', value: st.appKey, placeholder: 'Application key', onchange: (e) => { st.appKey = e.target.value.trim(); save(); } }))),
+      field('Station MAC address', macIn, 'Which station to show when your account has more than one. Find it on ambientweather.net → Devices, or use Connect & test. Empty = the first station.'),
       toggle('Show indoor temperature', st.showIndoor !== false, (v) => { st.showIndoor = v; save(); render(); reloadWidgets(); }),
       el('button', { class: 'btn small', onclick: test }, 'Connect & test'), out) : null);
 }
