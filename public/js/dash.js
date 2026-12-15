@@ -1,5 +1,6 @@
 import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo, popover, registerApp, isOffline, isInstalled, canInstall, installApp, clearOfflineCache } from './common.js';
 import { openSettings } from './settings.js';
+import { shouldRunWizard, runWizard } from './wizard.js';
 
 const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean)[0] || '');
 export const S = {
@@ -31,7 +32,8 @@ async function boot() {
   bootSequence();
   startTimers();
   document.body.classList.remove('loading');
-  if (S.me.promptPassword) setTimeout(firstPasswordPrompt, 600);
+  if (shouldRunWizard()) setTimeout(runWizard, 700);
+  else if (S.me.promptPassword) setTimeout(firstPasswordPrompt, 600);
   // Home-screen shortcuts: ?edit=1 / ?settings=1
   const q = new URLSearchParams(location.search);
   if (q.has('edit') && S.me.canEdit && !S.editing) toggleEdit();
@@ -168,7 +170,7 @@ export function render() {
   document.body.classList.toggle('phone-tabs', tabs && (left.length + right.length) > 0);
   const layout = el('main', { class: `layout${left.length ? '' : ' no-left'}${right.length ? '' : ' no-right'}`, 'data-view': 'home' },
     left.length ? el('aside', { class: 'col col-left' }, left) : null,
-    el('section', { class: 'center' }, hero(), S.cfg.appearance.briefing !== false ? el('div', { class: 'briefing', id: 'briefing' }) : null, el('div', { class: 'apps-grid', id: 'apps' })),
+    el('section', { class: 'center' }, hero(), S.cfg.appearance.briefing !== false ? el('div', { class: 'briefing', id: 'briefing' }) : null, el('div', { id: 'suggest' }), el('div', { class: 'apps-grid', id: 'apps' })),
     right.length ? el('aside', { class: 'col col-right' }, right) : null);
 
   const shown = [...left, ...right].map((n) => n.id.replace(/^w-/, ''));
@@ -942,10 +944,60 @@ export function renderApps() {
   }
   if (!items.length && !S.editing) {
     grid.append(el('div', { class: 'empty panel' }, el('h3', {}, 'No apps yet'),
-      el('p', { class: 'muted' }, S.me.canEdit ? 'Click the pencil to add apps, or import your Heimdall export from Settings → Import.' : 'Log in to add apps.')));
+      el('p', { class: 'muted' }, S.me.canEdit ? 'Tap the pencil, then paste a web address or pick one of your Docker containers. You can also import Heimdall from Settings → Import.' : 'Log in to add apps.')));
   }
+  renderSuggestions();
   applyStatus();
 }
+
+// ---- Docker suggestions: while editing, containers with a web page that aren't on the page yet
+const normName = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const hostPort = (u) => { try { const x = new URL(u); return `${x.hostname}:${x.port || (x.protocol === 'https:' ? 443 : 80)}`; } catch { return ''; } };
+function suggestions() {
+  const hidden = new Set(S.cfg.appearance.hiddenSuggestions || []);
+  const apps = allApps();
+  const names = new Set(apps.flatMap((a) => [normName(a.name), normName(a.container)]).filter(Boolean));
+  const urls = new Set(apps.map((a) => hostPort(a.url)).filter(Boolean));
+  return (S.dockerAll || []).filter((c) => c.url && c.state === 'running' && !hidden.has(c.name)
+    && !names.has(normName(c.name)) && !names.has(normName(c.title)) && !urls.has(hostPort(c.url)));
+}
+function renderSuggestions() {
+  const box = $('#suggest');
+  if (!box) return;
+  const list = S.editing ? suggestions() : [];
+  if (!list.length) return box.replaceChildren();
+  box.replaceChildren(el('div', { class: 'suggest' },
+    el('span', { class: 'suggest-h' }, svg(ICONS.box), 'From Docker'),
+    el('div', { class: 'suggest-list' }, ...list.slice(0, 12).map((c) => el('div', { class: 'chip' },
+      el('button', { class: 'chip-add', title: `Add ${c.title} (${c.url})`, onclick: () => undoable(`Added “${c.title}”`, () => {
+        S.cfg.items.push({ id: newId(), type: 'app', name: c.title, url: c.url, icon: c.icon || '', color: '', description: '', container: c.name, ping: true, kind: 'app' });
+      }) }, el('span', { class: 'chip-ic tile-icon' }, iconNode({ name: c.title, icon: c.icon })), el('span', {}, c.title), svg(ICONS.plus)),
+      el('button', { class: 'chip-x', title: 'Don’t suggest this one', onclick: () => {
+        S.cfg.appearance.hiddenSuggestions = [...(S.cfg.appearance.hiddenSuggestions || []), c.name];
+        save(); renderSuggestions(); toast(`Won’t suggest ${c.title} again`, 'info', 5000, { label: 'Undo', run: () => { S.cfg.appearance.hiddenSuggestions = S.cfg.appearance.hiddenSuggestions.filter((x) => x !== c.name); save(); renderSuggestions(); } });
+      } }, '×'))))));
+}
+
+// ---- Quick add: paste a web address (anywhere while editing) and it becomes an app
+const looksLikeUrl = (t) => /^(https?:\/\/\S+|[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/\S*)?|[a-z0-9-]+:\d+(\/\S*)?)$/i.test(t);
+export async function quickAdd(text) {
+  const t = toast('Looking it up…', 'info', 15000);
+  let info;
+  try { info = await api('GET', `/api/link-info?url=${encodeURIComponent(text)}`); } catch (e) { return toast(e.message, 'error'); }
+  document.querySelectorAll('.toast').forEach((x) => x.textContent.startsWith('Looking it up') && x.remove());
+  const a = { id: newId(), type: 'app', name: info.name, url: info.url, icon: info.icon || '', color: '', description: '', ping: info.kind !== 'link', kind: info.kind };
+  undoable(`Added “${a.name}” as ${a.kind === 'link' ? 'a website' : 'an app'}`, () => {
+    if (openFolderId && find(openFolderId)) find(openFolderId).item.items.push(a); else S.cfg.items.push(a);
+  });
+  return a;
+}
+document.addEventListener('paste', (e) => {
+  if (!S.editing || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.querySelector('.drawer-wrap.open') || [...document.querySelectorAll('.modal-wrap.open')].some((w) => !w.querySelector('.folder-modal'))) return;
+  const text = (e.clipboardData.getData('text') || '').trim();
+  if (!looksLikeUrl(text)) return;
+  e.preventDefault();
+  quickAdd(text);
+});
 
 // Drag & drop with pointer events (mouse, trackpad and touch alike — no native HTML5 drag).
 // Drop over another app's icon → make a folder (or join it); drop beside a tile → reorder.
@@ -1199,6 +1251,7 @@ function addFolder() {
 // ------------------------------------------------------------------ app editor
 async function loadDockerList() {
   try { const d = await api('GET', '/api/docker/containers'); S.dockerAll = d.available ? d.containers : []; } catch { S.dockerAll = []; }
+  renderSuggestions();
 }
 export async function editApp(id, intoFolder = null) {
   const existing = id ? find(id) : null;
@@ -1212,7 +1265,26 @@ export async function editApp(id, intoFolder = null) {
     a.color ? preview.style.setProperty('--tile-color', a.color) : preview.style.removeProperty('--tile-color');
   };
   const nameI = el('input', { value: a.name, placeholder: 'Plex', oninput: (e) => (a.name = e.target.value) });
-  const urlI = el('input', { value: a.url, placeholder: 'http://192.168.1.12:32400', oninput: (e) => (a.url = e.target.value.trim()) });
+  const urlI = el('input', { value: a.url, placeholder: existing ? 'http://192.168.1.12:32400' : 'Paste an address: name and icon fill in', inputmode: 'url', autocapitalize: 'off', oninput: (e) => (a.url = e.target.value.trim()) });
+  // New app: once an address is typed or pasted, fill in the name, icon and type from the site
+  let filledFor = '';
+  const fillFromUrl = async () => {
+    const u = a.url;
+    if (existing || !u || u === filledFor || !looksLikeUrl(u)) return;
+    filledFor = u;
+    urlI.classList.add('busy');
+    try {
+      const info = await api('GET', `/api/link-info?url=${encodeURIComponent(u)}`);
+      if (a.url !== u) return;
+      a.url = info.url; urlI.value = info.url;
+      if (!a.name.trim()) { a.name = info.name; nameI.value = info.name; }
+      if (!a.icon && info.icon) setIcon(info.icon);
+      if (!a.kind) { a.kind = info.kind; a.ping = info.kind !== 'link'; if (typeSel) typeSel.value = info.kind; }
+    } catch {} finally { urlI.classList.remove('busy'); }
+  };
+  urlI.addEventListener('change', fillFromUrl);
+  urlI.addEventListener('paste', () => setTimeout(fillFromUrl, 0));
+  let typeSel = null;
   const iconI = el('input', { value: a.icon, placeholder: 'di:plex  or  https://…/icon.png', oninput: debounce((e) => { a.icon = e.target.value.trim(); drawPreview(); }, 300) });
   const setIcon = (v) => { a.icon = v; iconI.value = v; drawPreview(); };
   const busy = async (btn, fn) => { btn.disabled = true; try { await fn(); } catch (e) { toast(e.message, 'error'); } btn.disabled = false; };
@@ -1223,8 +1295,7 @@ export async function editApp(id, intoFolder = null) {
 
   const body = el('div', { class: 'form' },
     el('div', { class: 'icon-row' }, preview, el('div', { class: 'grow' },
-      field('Name', nameI),
-      field('URL', urlI))),
+      ...(existing ? [field('Name', nameI), field('URL', urlI)] : [field('Address', urlI), field('Name', nameI)]))),
     field('Icon', iconI, 'Use di:name for dashboard-icons (e.g. di:sonarr), a URL, or upload your own.'),
     el('div', { class: 'btn-row' },
       el('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
@@ -1258,7 +1329,7 @@ export async function editApp(id, intoFolder = null) {
       }
     }), 'A running container shows as online. “Automatic” picks a container whose name matches this app.') : null,
     el('div', { class: 'grid2' },
-      field('Type', select([['', 'Automatic — detect'], ['app', 'App — show online / offline'], ['link', 'Website — no status dot']], a.kind || (a.ping === false ? 'link' : ''), (v) => {
+      field('Type', typeSel = select([['', 'Automatic — detect'], ['app', 'App — show online / offline'], ['link', 'Website — no status dot']], a.kind || (a.ping === false ? 'link' : ''), (v) => {
         if (v) a.kind = v; else delete a.kind;
         a.ping = v !== 'link';
       }), 'Apps you host get a green / red dot. Websites (Gemini, Gmail…) never do. Automatic treats home-network addresses as apps and anything else as a website.'),
@@ -1287,7 +1358,8 @@ export async function editApp(id, intoFolder = null) {
       el('button', { class: 'btn primary', onclick: commit }, existing ? 'Save' : 'Add'),
     ],
   });
-  body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') commit(); });
+  body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { if (e.target === urlI && !existing && !a.name.trim()) return fillFromUrl().then(() => nameI.focus()); commit(); } });
+  if (!existing && !matchMedia('(pointer: coarse)').matches) setTimeout(() => urlI.focus(), 50);
 }
 // How an app's online dot is worked out: automatic (container, else the web address), or an explicit check.
 function checkField(a) {

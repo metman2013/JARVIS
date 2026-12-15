@@ -427,17 +427,56 @@ app.post('/api/icons/cache', requireAnyEditor, wrap(async (req, res) => {
   if (url.startsWith('di:')) url = icons.DI_BASE + url.slice(3) + '.png';
   res.json({ url: await icons.cacheRemote(url) });
 }));
-app.get('/api/icons/favicon', requireAnyEditor, wrap(async (req, res) => {
-  // Find a site's own icon: apple-touch-icon / icon links, then /favicon.ico
-  const target = String(req.query.url || '');
-  const r = await request(target, { timeout: 8000, maxBytes: 1e6 });
+// A site's own icon: apple-touch-icon / icon links, then /favicon.ico. r is a fetched page.
+async function siteIcon(r) {
   const html = r.body.toString('utf8');
   const links = [...html.matchAll(/<link[^>]+>/gi)].map((m) => m[0]).filter((l) => /rel=["'][^"']*(apple-touch-icon|icon)[^"']*["']/i.test(l));
   links.sort((a, b) => (/apple-touch/i.test(b) ? 1 : 0) - (/apple-touch/i.test(a) ? 1 : 0));
-  const cands = links.map((l) => (/href=["']([^"']+)["']/i.exec(l) || [])[1]).filter(Boolean).map((h) => new URL(h, r.url).toString());
+  const cands = links.map((l) => (/href=["']([^"']+)["']/i.exec(l) || [])[1]).filter(Boolean).map((h) => new URL(h.replace(/&amp;/g, '&'), r.url).toString());
   cands.push(new URL('/favicon.ico', r.url).toString());
-  for (const c of cands) { try { return res.json({ url: await icons.cacheRemote(c) }); } catch {} }
-  res.status(404).json({ error: 'No icon found' });
+  for (const c of cands) { try { return await icons.cacheRemote(c); } catch {} }
+  return '';
+}
+app.get('/api/icons/favicon', requireAnyEditor, wrap(async (req, res) => {
+  const r = await request(String(req.query.url || ''), { timeout: 8000, maxBytes: 1e6 });
+  const url = await siteIcon(r);
+  url ? res.json({ url }) : res.status(404).json({ error: 'No icon found' });
+}));
+
+// Quick add: turn a pasted address into a name, an icon and app-or-website.
+const decodeEntities = (s) => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (m, n) => String.fromCharCode(+n));
+function pageName(html, url) {
+  const meta = (attr, val) => {
+    const tag = [...html.matchAll(/<meta[^>]+>/gi)].map((m) => m[0]).find((t) => new RegExp(`${attr}=["']${val}["']`, 'i').test(t));
+    return tag ? (/content=["']([^"']*)["']/i.exec(tag) || [])[1] : '';
+  };
+  let n = meta('property', 'og:site_name') || meta('name', 'application-name') || meta('name', 'apple-mobile-web-app-title');
+  if (!n) {
+    const t = (/<title[^>]*>([^<]*)<\/title>/i.exec(html) || [])[1] || '';
+    // "Inbox (3) - Gmail" → the part that looks like the product: the shortest piece around - | · — :
+    const parts = decodeEntities(t).split(/\s+[-|·—:]\s+/).map((x) => x.trim()).filter(Boolean);
+    n = parts.length > 1 ? parts.sort((a, b) => a.length - b.length)[0] : parts[0] || '';
+  }
+  n = decodeEntities(n || '').replace(/\s+/g, ' ').trim();
+  if (!n || n.length > 40 || /^(home|index|login|sign in|dashboard|welcome)$/i.test(n)) {
+    const h = new URL(url).hostname.split('.');
+    const label = /^\d+$/.test(h[h.length - 1]) ? new URL(url).hostname : h.length > 2 && /^(www|app|my)$/.test(h[0]) ? h[1] : h[0];
+    n = n && n.length <= 40 && !/^\d/.test(label) ? n : /^[\d.:]+$/.test(label) ? label : label.split(/[-_]+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  }
+  return n;
+}
+app.get('/api/link-info', requireAnyEditor, wrap(async (req, res) => {
+  let url = String(req.query.url || '').trim();
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = (isHomeHost('http://' + url) ? 'http://' : 'https://') + url;
+  try { url = new URL(url).toString(); } catch { return res.status(400).json({ error: 'That is not a web address' }); }
+  const out = { url, name: '', icon: '', kind: isHomeHost(url) ? 'app' : 'link' };
+  let r = null;
+  try { r = await request(url, { timeout: 8000, maxBytes: 1e6 }); } catch {}
+  out.name = pageName(r ? r.body.toString('utf8') : '', url);
+  out.reachable = !!r && r.status < 500;
+  out.icon = await icons.guessIcon(out.name, url);
+  if (!out.icon && r) out.icon = await siteIcon(r);
+  res.json(out);
 }));
 
 // ---------- heimdall import

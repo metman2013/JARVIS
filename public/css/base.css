@@ -490,3 +490,46 @@ hr { border: 0; border-top: 1px solid var(--panel-border); margin: 14px 0; }
 @media (hover: none) { .panel-gear { opacity: .8; } }
 .set-sec.flash { animation: secflash 1.4s ease; }
 @keyframes secflash { 0%, 40% { background: color-mix(in srgb, var(--accent) 14%, transparent); } 100% { background: transparent; } }
+
+/* Docker suggestions row (edit mode) */
+.suggest { display: flex; align-items: center; gap: 10px; margin: 0 auto 14px; max-width: 100%; padding: 8px 10px; border-radius: 14px; background: var(--panel); border: 1px solid var(--panel-border); backdrop-filter: blur(var(--panel-blur)); }
+.suggest-h { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; text-transform: uppercase; letter-spacing: .06em; }
+.suggest-h svg { width: 15px; height: 15px; }
+.suggest-list { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px; -webkit-overflow-scrolling: touch; }
+.suggest-list::-webkit-scrollbar { display: none; }
+.chip { display: flex; align-items: center; flex: none; border-radius: 999px; background: var(--tile-bg); border: 1px solid var(--panel-border); }
+.chip button { border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.chip-add { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 4px; font-size: 13px; white-space: nowrap; }
+.chip-add > svg { width: 14px; height: 14px; color: var(--accent); }
+.chip-ic.tile-icon { width: 22px; height: 22px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; font-size: 11px; box-shadow: none; }
+.chip-ic img { width: 100%; height: 100%; object-fit: contain; }
+.chip-x { padding: 4px 9px 4px 2px; color: var(--muted) !important; font-size: 16px !important; line-height: 1; }
+.chip:hover { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+@media (pointer: coarse) { .chip-add { padding: 7px 8px 7px 6px; } .chip-x { padding: 7px 12px 7px 4px; } }
+input.busy { background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 25%, transparent), transparent); background-size: 200% 100%; animation: busy 1s linear infinite; }
+@keyframes busy { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.chip-ic .letter { font-size: 10px !important; line-height: 1; letter-spacing: 0; }
+
+/* First-run guide */
+.modal.wizard { max-width: 560px; }
+.wiz-dots { display: flex; gap: 6px; justify-content: center; margin: -4px 0 14px; }
+.wiz-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--input-border); transition: .2s; }
+.wiz-dots i.past { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.wiz-dots i.on { background: var(--accent); width: 22px; border-radius: 4px; }
+.wiz { display: flex; flex-direction: column; gap: 12px; min-height: 240px; }
+.wiz > p { margin: 0; }
+.wiz textarea { width: 100%; font: inherit; }
+.wiz-dh { justify-content: space-between; }
+.wiz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; max-height: 260px; overflow: auto; padding: 2px; }
+.wiz-c { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 12px; border: 2px solid var(--input-border); background: var(--input-bg); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.wiz-c.on { border-color: var(--accent); }
+.wiz-ci.tile-icon { width: 28px; height: 28px; flex: none; border-radius: 8px; display: grid; place-items: center; overflow: hidden; box-shadow: none; }
+.wiz-ci img { width: 100%; height: 100%; object-fit: contain; }
+.wiz-ci .letter { font-size: 12px !important; }
+.wiz-cn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wiz-ck { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--input-border); color: transparent; flex: none; }
+.wiz-ck svg { width: 12px; height: 12px; }
+.wiz-c.on .wiz-ck { background: var(--accent); color: var(--on-accent); }
+.wiz-done { margin: 4px 0 0; font-size: 22px; }
+.wiz-tips { margin: 0; padding-left: 18px; display: grid; gap: 8px; color: var(--muted); }
+.wiz-tips b { color: var(--text); }

@@ -1,7 +1,7 @@
 import { $, $$, el, svg, api, iconSrc, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, clearOfflineCache } from './common.js';
 import { S, save, render, renderApps, reloadWidgets, iconNode, loginModal, loadServices } from './dash.js';
 
-const THEME_INFO = {
+export const THEME_INFO = {
   jarvis: ['J.A.R.V.I.S.', 'Tron / Iron Man holographic command center', ['#020a12', '#00e5ff', '#ff9f1c']],
   floral: ['Blossom', 'Soft florals, pastels & cats', ['#fde2e4', '#e07a9b', '#b392f0']],
   midnight: ['Midnight', 'Clean dark glass', ['#0b0f17', '#5aa9ff', '#a77bff']],
@@ -34,6 +34,8 @@ export function openSettings(which, focus) {
   drawer = { wrap, nav, body, close };
   drawTab();
 }
+
+export function closeSettings() { if (drawer) drawer.close(); }
 
 // Scroll to a section by its heading and flash it (widget ⚙ buttons, settings search)
 function focusSection(title) {
@@ -112,6 +114,7 @@ function look() {
     section('This page',
       field('Name', el('div', { class: 'inline' }, nameIn, el('button', { class: 'btn small', onclick: saveName }, 'Save')), 'Shown on the profile picker and your avatar.'),
       field('Address', el('div', { class: 'inline' }, el('span', { class: 'muted small' }, `${location.host}/`), slugIn, el('button', { class: 'btn small', onclick: saveSlug }, 'Change')), 'Lowercase letters, numbers and dashes.')),
+    el('button', { class: 'btn small', style: { margin: '-4px 0 14px' }, onclick: () => { closeSettings(); import('./wizard.js').then((w) => w.runWizard()); } }, 'Run the setup guide again'),
     section('Theme', el('div', { class: 'theme-cards' }, themes.map((t) => {
       const [name, desc, sw] = THEME_INFO[t] || [t, 'Custom theme', ['#222', '#888', '#bbb']];
       return el('button', { class: `theme-card${S.cfg.theme === t ? ' on' : ''}`, onclick: () => { S.cfg.theme = t; save(); render(); drawTab(); } },
