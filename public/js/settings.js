@@ -7,7 +7,7 @@ const THEME_INFO = {
   midnight: ['Midnight', 'Clean dark glass', ['#0b0f17', '#5aa9ff', '#a77bff']],
   daylight: ['Daylight', 'Bright and minimal', ['#eef2f7', '#2563eb', '#0ea5e9']],
 };
-const TABS = [['look', 'Look'], ['widgets', 'Widgets'], ['apps', 'Apps & Docker'], ['import', 'Import / Backup'], ['account', 'Security'], ['pages', 'Pages']];
+const TABS = [['look', 'Look'], ['widgets', 'Widgets'], ['apps', 'Apps & Docker'], ['alerts', 'Alerts'], ['import', 'Import / Backup'], ['account', 'Security'], ['pages', 'Pages']];
 let drawer = null, tab = 'look';
 
 export function openSettings(which) {
@@ -36,7 +36,7 @@ export function openSettings(which) {
 
 function drawTab() {
   drawer.nav.replaceChildren(...TABS.map(([k, l]) => el('button', { class: `tab${k === tab ? ' active' : ''}`, onclick: () => { tab = k; drawTab(); } }, l)));
-  const fn = { look, widgets, apps, import: importTab, account, pages }[tab];
+  const fn = { look, widgets, apps, alerts, import: importTab, account, pages }[tab];
   drawer.body.replaceChildren(fn());
   drawer.body.scrollTop = 0;
 }
@@ -507,6 +507,83 @@ function importTab() {
             save(); render(); reloadWidgets(); toast('Restored', 'ok');
           } catch (e) { toast(e.message, 'error'); }
         } }, 'Restore backup'))));
+}
+
+// ------------------------------------------------------------------ Alerts (push notifications)
+const b64ToBytes = (b64) => { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64.length % 4)) % 4)); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
+function deviceName() {
+  const ua = navigator.userAgent;
+  const os = /android/i.test(ua) ? (/mobile/i.test(ua) ? 'Android phone' : 'Android tablet') : /iphone/i.test(ua) ? 'iPhone' : /ipad/i.test(ua) ? 'iPad' : /windows/i.test(ua) ? 'Windows PC' : /mac os/i.test(ua) ? 'Mac' : /linux/i.test(ua) ? 'Linux PC' : 'Device';
+  const br = /edg\//i.test(ua) ? 'Edge' : /firefox/i.test(ua) ? 'Firefox' : /chrome/i.test(ua) ? 'Chrome' : /safari/i.test(ua) ? 'Safari' : '';
+  return br ? `${os} (${br})` : os;
+}
+async function currentSub() {
+  if (!('serviceWorker' in navigator)) return null;
+  const reg = await navigator.serviceWorker.getRegistration('/');
+  return reg && reg.pushManager ? reg.pushManager.getSubscription() : null;
+}
+
+function alerts() {
+  const box = el('div', {});
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const deviceBox = el('div', {});
+  const othersBox = el('div', { class: 'sv-edit-list' });
+
+  const drawDevice = async () => {
+    if (!window.isSecureContext) return deviceBox.replaceChildren(el('p', { class: 'warn small' }, 'Alerts need a secure address. Open the dashboard through your https domain (for example home.koeble.dev), not an IP address.'));
+    if (!supported) return deviceBox.replaceChildren(el('p', { class: 'warn small' }, ios && !standalone ? 'On iPhone and iPad, first add the dashboard to your Home Screen (Share → Add to Home Screen), then open it from there to turn on alerts.' : 'This browser can’t receive push alerts.'));
+    deviceBox.replaceChildren(el('div', { class: 'muted small' }, 'Checking…'));
+    const sub = await currentSub().catch(() => null);
+    const me = sub ? await api('POST', `/api/u/${S.slug}/push/me`, { endpoint: sub.endpoint }).catch(() => ({ subscribed: false })) : { subscribed: false };
+    if (Notification.permission === 'denied') {
+      return deviceBox.replaceChildren(el('p', { class: 'warn small' }, 'Notifications are blocked for this site. Allow them in the browser’s site settings (the icon left of the address, or Android Settings → Apps → Chrome → Notifications), then come back here.'));
+    }
+    if (!me.subscribed) {
+      const name = el('input', { value: deviceName(), placeholder: 'Adam’s phone' });
+      return deviceBox.replaceChildren(
+        el('p', { class: 'small' }, 'This device doesn’t get alerts yet.'),
+        field('Name for this device', name),
+        el('button', { class: 'btn primary', onclick: async (e) => {
+          const btn = e.currentTarget; btn.disabled = true;
+          try {
+            if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications weren’t allowed');
+            const reg = await navigator.serviceWorker.ready;
+            const { publicKey } = await api('GET', '/api/push/key');
+            let s2 = await reg.pushManager.getSubscription();
+            if (!s2) s2 = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+            await api('POST', `/api/u/${S.slug}/push/subscribe`, { subscription: s2.toJSON(), label: name.value.trim() || deviceName() });
+            toast('Alerts turned on for this device', 'ok');
+            await api('POST', `/api/u/${S.slug}/push/test`, { endpoint: s2.endpoint }).catch(() => {});
+            drawDevice(); drawOthers();
+          } catch (err) { toast(err.message, 'error'); btn.disabled = false; }
+        } }, svg(ICONS.bell), 'Turn on alerts'));
+    }
+    const prefs = { ...me.prefs };
+    const update = async () => { await api('POST', `/api/u/${S.slug}/push/subscribe`, { subscription: sub.toJSON(), label: me.label, prefs }); toast('Saved', 'ok'); };
+    deviceBox.replaceChildren(
+      el('p', { class: 'ok small' }, `This device (${me.label}) gets alerts for this page.`),
+      toggle('When an app tile goes down', prefs.apps, (v) => { prefs.apps = v; update(); }),
+      toggle('When something in the Services widget goes down', prefs.services, (v) => { prefs.services = v; update(); }),
+      toggle('When it’s back up', prefs.recovered, (v) => { prefs.recovered = v; update(); }),
+      el('div', { class: 'btn-row' },
+        el('button', { class: 'btn small', onclick: async () => { try { await api('POST', `/api/u/${S.slug}/push/test`, { endpoint: sub.endpoint }); toast('Test alert sent', 'ok'); } catch (e) { toast(e.message, 'error'); } } }, 'Send a test alert'),
+        el('button', { class: 'btn small danger', onclick: async () => { await api('POST', `/api/u/${S.slug}/push/unsubscribe`, { endpoint: sub.endpoint }); toast('Alerts turned off for this device', 'ok'); drawDevice(); drawOthers(); } }, 'Turn off')));
+  };
+  const drawOthers = async () => {
+    let list = [];
+    try { list = await api('GET', `/api/u/${S.slug}/push/devices`); } catch { return othersBox.replaceChildren(); }
+    othersBox.replaceChildren(...(list.length ? list.map((d) => el('div', { class: 'sv-edit' },
+      svg(ICONS.bell), el('div', { class: 'grow' }, el('b', {}, d.label), el('div', { class: 'muted small' }, `since ${new Date(d.created).toLocaleDateString()} · ${[d.prefs.apps && 'apps', d.prefs.services && 'services', d.prefs.recovered && 'recoveries'].filter(Boolean).join(', ') || 'nothing'}`)),
+      el('button', { class: 'icon-btn tiny', title: 'Stop alerts to this device', onclick: async () => { await api('DELETE', `/api/u/${S.slug}/push/devices/${d.id}`); drawOthers(); drawDevice(); } }, svg(ICONS.x))))
+      : [el('div', { class: 'muted small' }, 'No devices yet.')]));
+  };
+  drawDevice(); drawOthers();
+  box.append(
+    section('Alerts on this device', el('p', { class: 'muted small' }, 'Get a notification when an app or service goes down (after it fails two checks in a row, about 2 minutes) and when it’s back. Alerts reach your phone anywhere, even away from home: they’re delivered through your browser’s push service, and only the name and a short reason are sent.'), deviceBox),
+    section('Devices getting alerts for this page', othersBox));
+  return box;
 }
 
 // ------------------------------------------------------------------ Security

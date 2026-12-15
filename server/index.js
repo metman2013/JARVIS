@@ -14,6 +14,7 @@ const icons = require('./icons');
 const heimdall = require('./heimdall');
 const { request, cached, isOverridden } = require('./net');
 const monitors = require('./monitors');
+const push = require('./push');
 const pkg = require('../package.json');
 
 const PORT = +process.env.PORT || 80;
@@ -126,12 +127,13 @@ app.post('/api/users', requireAdmin, (req, res) => {
 // admin login / trusted network) — this matters when ADMIN_PASSWORD is unset and everyone counts as admin.
 const requireOwnerIfLocked = (req, res, next) => (!req.user.passwordHash || auth.canEdit(req, req.user)
   ? next() : res.status(401).json({ error: `“${req.user.name || req.user.slug}” has its own password: log in to that page first` }));
-app.delete('/api/users/:slug', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => res.json({ ok: store.deleteUser(req.user.slug) }));
+app.delete('/api/users/:slug', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => { push.dropPage(req.user.slug); res.json({ ok: store.deleteUser(req.user.slug) }); });
 // Change a page's address. Anyone who can edit the page may (its owner, or the admin).
 app.post('/api/users/:slug/rename', loadUser, requireEdit, (req, res) => {
   const oldSlug = req.user.slug;
   const nu = store.renameUser(oldSlug, String(req.body.slug || '').toLowerCase().trim());
   if (!nu) return res.status(400).json({ error: 'That address is invalid or already taken (use lowercase letters, numbers or dashes)' });
+  push.renamePage(oldSlug, nu.slug);
   // Keep whoever was logged in to the page logged in at its new address
   const s = auth.getSession(req);
   if (s.users.includes(oldSlug)) auth.setSession(req, res, { ...s, users: s.users.map((x) => (x === oldSlug ? nu.slug : x)) });
@@ -305,13 +307,13 @@ function matchContainer(app, containers) {
   }
   return best;
 }
-app.get('/api/u/:slug/status', loadUser, requireView, wrap(async (req, res) => {
+// Status of every app on a page (also used by the push-alert monitor)
+async function pageStatus(user, fresh) {
   const apps = [];
-  for (const it of req.user.items) {
+  for (const it of user.items) {
     if (it.type === 'folder') apps.push(...(it.items || [])); else apps.push(it);
   }
   const out = {};
-  const fresh = req.query.fresh === '1' && auth.canEdit(req, req.user);
   let containers = null;
   try { containers = await docker.listContainers(); } catch {}
   await Promise.all(apps.map(async (a) => {
@@ -335,7 +337,10 @@ app.get('/api/u/:slug/status', loadUser, requireView, wrap(async (req, res) => {
     }
     out[a.id] = s;
   }));
-  res.json(out);
+  return out;
+}
+app.get('/api/u/:slug/status', loadUser, requireView, wrap(async (req, res) => {
+  res.json(await pageStatus(req.user, req.query.fresh === '1' && auth.canEdit(req, req.user)));
 }));
 
 // ---------- Services widget: standalone checks + Uptime Kuma / Proxmox / Home Assistant
@@ -352,6 +357,68 @@ app.post('/api/u/:slug/services/test', loadUser, requireEdit, wrap(async (req, r
   keepSecrets([m], req.user);
   res.json(await monitors.runService(m, true));
 }));
+
+// ---------- push notifications (alerts when an app or service goes down)
+// Everything the monitor watches on a page, as up/down checks
+async function pageChecks(user) {
+  const checks = [];
+  const names = new Map();
+  for (const it of user.items) for (const a of it.type === 'folder' ? it.items || [] : [it]) names.set(a.id, a.name);
+  const st = await pageStatus(user, false);
+  for (const [id, s] of Object.entries(st)) {
+    let state = '', why = '';
+    if (s.container) {
+      const ok = s.container.state === 'running' && s.container.health !== 'unhealthy';
+      state = ok ? 'up' : 'down';
+      why = s.container.state === 'running' ? (ok ? 'container running' : 'container unhealthy') : s.container.state === 'missing' ? 'container not found' : `container ${s.container.state}`;
+    } else if ('up' in s) {
+      state = s.up ? 'up' : 'down';
+      why = s.error || (s.code ? `HTTP ${s.code}` : s.detail || '');
+    }
+    if (state) checks.push({ key: `app:${id}`, name: names.get(id) || 'App', state, why, group: 'apps' });
+  }
+  const w = user.widgets.services || {};
+  if (w.enabled) {
+    for (const m of (w.items || []).filter((x) => x.enabled !== false)) {
+      const r = await monitors.runService(m, false);
+      if (r.error) { checks.push({ key: `svc:${m.id}`, name: m.name || m.type, state: 'down', why: r.error, group: 'services' }); continue; }
+      checks.push({ key: `svc:${m.id}`, name: m.name || m.type, state: 'up', why: '', group: 'services' });
+      for (const row of r.rows || []) if (row.state === 'up' || row.state === 'down') {
+        checks.push({ key: `svc:${m.id}:${row.name}`, name: row.name, state: row.state, why: row.state === 'down' ? row.detail || row.value || '' : '', group: 'services' });
+      }
+    }
+  }
+  return checks;
+}
+push.start(pageChecks, (slug) => store.getUser(slug));
+
+app.get('/api/push/key', (req, res) => res.json({ publicKey: push.publicKey() }));
+app.post('/api/u/:slug/push/subscribe', loadUser, requireView, (req, res) => {
+  const b = req.body || {};
+  try { const e = push.subscribe(req.user.slug, b.subscription, b.label, b.prefs); res.json({ ok: true, prefs: e.prefs }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/u/:slug/push/unsubscribe', loadUser, requireView, (req, res) => res.json({ ok: push.unsubscribe(req.user.slug, String((req.body || {}).endpoint || '')) }));
+// This device's settings (by its endpoint) — the endpoint is the device's own secret, so no edit rights needed
+app.post('/api/u/:slug/push/me', loadUser, requireView, (req, res) => {
+  const s = push.find(req.user.slug, String((req.body || {}).endpoint || ''));
+  res.json(s ? { subscribed: true, prefs: s.prefs, label: s.label } : { subscribed: false });
+});
+app.post('/api/u/:slug/push/test', loadUser, requireView, wrap(async (req, res) => {
+  const s = push.find(req.user.slug, String((req.body || {}).endpoint || ''));
+  if (!s) return res.status(404).json({ error: 'This device is not signed up for alerts' });
+  try {
+    await push.send(s, { title: 'Alerts are working', body: `You’ll be told here when something on ${req.user.name || req.user.slug}’s dashboard goes down.`, url: `/${req.user.slug}`, icon: `/app-icons/${['jarvis', 'floral', 'midnight', 'daylight'].includes(req.user.theme) ? req.user.theme : 'midnight'}-192.png`, tag: `${req.user.slug}:test` });
+    res.json({ ok: true });
+  } catch (e) { res.status(502).json({ error: `The push service refused it: ${e.statusCode || ''} ${e.body || e.message}`.trim() }); }
+}));
+// Devices getting alerts for this page (for its owner to see and remove)
+app.get('/api/u/:slug/push/devices', loadUser, requireEdit, (req, res) => {
+  res.json(push.forPage(req.user.slug).map((s) => ({ id: s.endpoint.slice(-16), label: s.label, created: s.created, prefs: s.prefs })));
+});
+app.delete('/api/u/:slug/push/devices/:id', loadUser, requireEdit, (req, res) => {
+  const s = push.forPage(req.user.slug).find((x) => x.endpoint.slice(-16) === req.params.id);
+  res.json({ ok: !!s && push.unsubscribe(req.user.slug, s.endpoint) });
+});
 
 // ---------- icons
 app.get('/api/icons/guess', requireAnyEditor, wrap(async (req, res) => res.json({ icon: await icons.guessIcon(req.query.name, req.query.url) })));
