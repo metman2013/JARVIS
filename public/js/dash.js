@@ -1,4 +1,4 @@
-import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo, registerApp, isOffline, isInstalled, canInstall, installApp, clearOfflineCache } from './common.js';
+import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo, popover, registerApp, isOffline, isInstalled, canInstall, installApp, clearOfflineCache } from './common.js';
 import { openSettings } from './settings.js';
 
 const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean)[0] || '');
@@ -433,9 +433,11 @@ function renderBriefing() {
 }
 
 // ------------------------------------------------------------------ panels
+const WIDGET_SECTION = { weather: 'Weather', calendar: 'Calendar', stats: 'Server stats', docker: 'Docker containers', services: 'Services' };
 function panel(key, title, body) {
   return el('section', { class: `panel widget widget-${key}`, id: `w-${key}` },
-    el('header', { class: 'panel-h' }, el('span', { class: 'panel-t' }, title), el('span', { class: 'panel-x' })),
+    el('header', { class: 'panel-h' }, el('span', { class: 'panel-t' }, title), el('span', { class: 'panel-x' }),
+      S.me.canEdit ? el('button', { class: 'panel-gear', title: `${title} settings`, 'aria-label': `${title} settings`, onclick: () => openSettings('widgets', WIDGET_SECTION[key]) }, svg(ICONS.gear)) : null),
     el('div', { class: 'panel-b' }, body));
 }
 const loadingNode = () => el('div', { class: 'muted small pad' }, 'Loading…');
@@ -839,6 +841,7 @@ function tile(item, ctx = 'top') {
   const t = el(isFolder ? 'button' : 'a', {
     class: `tile${isFolder ? ' folder' : ''}`, 'data-id': item.id, title: item.description ? `${item.name}\n${item.description}` : item.name,
     href: isFolder ? null : safeUrl(item.url), target: !isFolder && openNew ? '_blank' : null, rel: isFolder ? null : 'noopener noreferrer',
+    draggable: 'false', // our own drag, not the browser's link drag (which would cancel a held touch)
   });
   const ic = el('div', { class: 'tile-icon' });
   if (item.color) ic.style.setProperty('--tile-color', item.color);
@@ -849,14 +852,16 @@ function tile(item, ctx = 'top') {
     el('div', { class: 'tile-text' }, el('div', { class: 'tile-label' }, item.name), item.description ? el('div', { class: 'tile-desc' }, item.description) : null,
       isFolder ? el('div', { class: 'tile-desc' }, `${(item.items || []).length} apps`) : null));
   if (S.editing) {
-    t.append(el('span', { class: 'tile-del', title: 'Delete', onclick: async (e) => {
+    t.append(el('span', { class: 'tile-del', title: 'Delete', onclick: (e) => {
       e.preventDefault(); e.stopPropagation();
-      if (await confirmBox(`Delete “${item.name}”${isFolder ? ' and the apps inside it' : ''}?`)) { removeById(item.id); save(); renderApps(); refreshFolder(); }
+      deleteItem(item.id);
     } }, '×'));
     t.style.setProperty('--jiggle-delay', `${-Math.random()}s`);
   }
   t.addEventListener('click', (e) => {
     if (suppressClick) { e.preventDefault(); e.stopPropagation(); return; }
+    // Tapping a red/amber dot explains it instead of opening the app
+    if (!S.editing && e.target.classList.contains('dot') && ['down', 'warn'].includes(e.target.dataset.state)) { e.preventDefault(); e.stopPropagation(); dotInfo(item.id, e.target); return; }
     if (S.editing) { e.preventDefault(); isFolder ? openFolder(item.id) : editApp(item.id); }
     else if (isFolder) { e.preventDefault(); openFolder(item.id); }
   });
@@ -868,12 +873,17 @@ function tile(item, ctx = 'top') {
 // Hold a tile (mouse, trackpad or finger) to enter edit mode, like a phone — and keep dragging it.
 function longPress(t) {
   if (!S.me.canEdit || S.editing) return;
-  let timer = null, sx = 0, sy = 0;
+  let timer = null, sx = 0, sy = 0, held = false;
   const cancel = () => { clearTimeout(timer); timer = null; t.classList.remove('holding'); };
+  // After a hold, moving the finger drags the app instead of scrolling the page. This has to be
+  // a listener on the tile from the start: Chrome decides at touch-start whether it may block scrolling.
+  t.addEventListener('touchmove', (ev) => { if ((held || S.drag) && ev.cancelable) ev.preventDefault(); }, { passive: false });
+  let touchId = null;
+  t.addEventListener('touchstart', (e) => { touchId = e.changedTouches[0].identifier; }, { passive: true });
   t.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     sx = e.clientX; sy = e.clientY;
-    const pid = e.pointerId, id = t.dataset.id;
+    const pid = e.pointerId, id = t.dataset.id, isTouch = e.pointerType === 'touch';
     t.classList.add('holding');
     timer = setTimeout(() => {
       timer = null;
@@ -884,16 +894,42 @@ function longPress(t) {
       window.addEventListener('pointerup', clear);
       window.addEventListener('pointercancel', clear);
       if (navigator.vibrate) navigator.vibrate(15);
-      toggleEdit();
-      // Continue straight into a drag of the same app with the pointer that is still held down
-      const nt = document.querySelector(`.tile[data-id="${CSS.escape(id)}"]`);
-      const found = find(id);
-      if (nt && found) startDrag({ clientX: sx, clientY: sy, pointerId: pid }, nt, found.item);
-    }, 550);
+      // Show quick actions. If they keep holding and move, it turns into a drag instead.
+      const menu = tileMenu(t, id);
+      const go = (x, y) => {
+        if (Math.hypot(x - sx, y - sy) < 14) return;
+        stop();
+        if (menu) menu.close();
+        // Drag this same tile: redrawing the grid now would take the element under the finger
+        // away and the browser would stop sending us its moves.
+        const found = find(id);
+        if (found) startDrag({ clientX: x, clientY: y, pointerId: pid, touchId: isTouch ? touchId : null }, t, found.item);
+      };
+      const onMove = (ev) => { if (ev.pointerId === pid) go(ev.clientX, ev.clientY); };
+      const onTouch = (ev) => { const p = [...ev.changedTouches].find((x) => x.identifier === touchId); if (p) go(p.clientX, p.clientY); };
+      held = true;
+      const stop = () => {
+        held = false;
+        window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', stop);
+        window.removeEventListener('touchmove', onTouch); window.removeEventListener('touchend', stop); window.removeEventListener('touchcancel', stop);
+      };
+      if (isTouch) {
+        window.addEventListener('touchmove', onTouch, { passive: true });
+        window.addEventListener('touchend', stop);
+        window.addEventListener('touchcancel', stop);
+      } else {
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', stop);
+      }
+    }, 500);
   });
   t.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) cancel(); });
   ['pointerup', 'pointerleave', 'pointercancel', 'dragstart'].forEach((ev) => t.addEventListener(ev, () => timer && cancel()));
-  t.addEventListener('contextmenu', (e) => { if (e.pointerType !== 'mouse' || timer) e.preventDefault(); });
+  t.addEventListener('contextmenu', (e) => {
+    if (timer || e.pointerType !== 'mouse') { e.preventDefault(); return; }
+    // Right-click on a computer: same quick actions
+    if (!e.shiftKey) { e.preventDefault(); tileMenu(t, t.dataset.id); }
+  });
 }
 
 export function renderApps() {
@@ -972,6 +1008,9 @@ function startDrag(e, t, item) {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', end);
     window.removeEventListener('pointercancel', end);
+    window.removeEventListener('touchmove', tmove);
+    window.removeEventListener('touchend', tend);
+    window.removeEventListener('touchcancel', tend);
     if (!ghost) return; // it was a plain click/tap
     suppressClick = true; setTimeout(() => (suppressClick = false), 80);
     ghost.remove();
@@ -982,9 +1021,21 @@ function startDrag(e, t, item) {
     S.drag = null;
     if (ev.type !== 'pointercancel') applyDrop(item.id, overEl, zone);
   };
-  window.addEventListener('pointermove', move, { passive: false });
-  window.addEventListener('pointerup', end);
-  window.addEventListener('pointercancel', end);
+  // Touch drags started from a hold follow touch events: Chrome cancels the pointer as soon as the
+  // finger moves (it expected a scroll), but keeps sending touch events.
+  const tid = e.touchId;
+  const pick = (ev) => [...ev.changedTouches].find((x) => x.identifier === tid);
+  const tmove = (ev) => { const p = pick(ev); if (p) move({ pointerId: pid, clientX: p.clientX, clientY: p.clientY, preventDefault: () => ev.cancelable && ev.preventDefault() }); };
+  const tend = (ev) => { const p = pick(ev); if (p) end({ pointerId: pid, type: ev.type === 'touchcancel' ? 'pointercancel' : 'pointerup' }); };
+  if (tid != null) {
+    window.addEventListener('touchmove', tmove, { passive: false });
+    window.addEventListener('touchend', tend);
+    window.addEventListener('touchcancel', tend);
+  } else {
+    window.addEventListener('pointermove', move, { passive: false });
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
 }
 
 function dropZone(tt, dragged, x, y) {
@@ -1052,6 +1103,93 @@ function refreshFolder() {
   if (S.editing) grid.append(el('button', { class: 'tile add-tile', onclick: () => editApp(null, f.item.id) }, el('div', { class: 'tile-icon' }, svg(ICONS.plus)), el('div', { class: 'tile-text' }, el('div', { class: 'tile-label' }, 'Add app'))));
   applyStatus();
 }
+// Undo: keep a copy of the apps before a change, offer to put it back
+function undoable(msg, change) {
+  const before = JSON.parse(JSON.stringify(S.cfg.items));
+  change();
+  save(); renderApps(); refreshFolder(); loadStatus();
+  toast(msg, 'info', 7000, { label: 'Undo', run: () => { S.cfg.items = before; save(); renderApps(); refreshFolder(); loadStatus(); toast('Undone', 'ok'); } });
+}
+function deleteItem(id) {
+  const f = find(id);
+  if (!f) return;
+  undoable(`Deleted “${f.item.name}”${f.item.type === 'folder' && f.item.items.length ? ` and ${f.item.items.length} apps` : ''}`, () => removeById(id));
+}
+function moveItem(id, folderId) {
+  const f = find(id);
+  if (!f) return;
+  const dest = folderId === '__new' ? null : folderId ? find(folderId) : null;
+  undoable(folderId === '__new' ? `Made a folder for “${f.item.name}”` : folderId ? `Moved “${f.item.name}” into ${dest.item.name}` : `Moved “${f.item.name}” to the main screen`, () => {
+    const it = removeById(id);
+    if (folderId === '__new') { const nf = { id: newId(), type: 'folder', name: 'New Folder', items: [it] }; S.cfg.items.splice(f.folder ? S.cfg.items.length : f.index, 0, nf); setTimeout(() => openFolder(nf.id), 300); }
+    else if (dest) dest.item.items.push(it);
+    else S.cfg.items.push(it);
+  });
+}
+function setKind(id, kind) {
+  const f = find(id);
+  if (!f) return;
+  undoable(kind === 'link' ? `“${f.item.name}” is now a website: no status dot` : `“${f.item.name}” is now an app: it gets a status dot`, () => { f.item.kind = kind; f.item.ping = kind === 'app'; });
+}
+// Check one app right now (skips the 45 s cache) and say what happened
+async function checkNow(id, anchor) {
+  const f = find(id);
+  if (!f) return;
+  toast(`Checking ${f.item.name}…`);
+  await loadStatus(true);
+  const s = S.status[id] || {};
+  if (anchor && anchor.isConnected) dotInfo(id, anchor);
+  else toast(`${f.item.name}: ${statusText(s)}`, s.up === false || (s.container && s.container.state !== 'running') ? 'error' : 'ok');
+}
+function statusText(s) {
+  if (!s || s.kind === 'link') return 'website — not checked';
+  if (s.container) return `container ${s.container.name} ${s.container.state === 'running' ? (s.container.health === 'unhealthy' ? 'running but unhealthy' : 'running') : s.container.state === 'missing' ? 'not found' : s.container.state}`;
+  if ('up' in s) return `${s.up ? 'up' : 'down'}${s.via && s.via !== 'http' ? ` (${s.via === 'tcp' ? 'port check' : 'ping'})` : ''}${s.code ? ` · HTTP ${s.code}` : ''}${s.error ? ` · ${s.error}` : ''}${s.ms != null ? ` · ${s.ms} ms` : ''}`;
+  return 'not checked';
+}
+
+// Hold a tile: quick actions. Keep holding and move to drag it instead.
+function tileMenu(t, id) {
+  const f = find(id);
+  if (!f) return null;
+  const it = f.item, isFolder = it.type === 'folder';
+  const folders = S.cfg.items.filter((x) => x.type === 'folder' && x.id !== (f.folder && f.folder.id));
+  const st = S.status[id] || {};
+  const isLink = st.kind === 'link' || it.kind === 'link';
+  return popover(t, [
+    { node: el('div', { class: 'pop-h' }, it.name) },
+    !isFolder ? { label: 'Edit', icon: ICONS.edit, run: () => editApp(id) } : { label: 'Open folder', icon: ICONS.folder, run: () => openFolder(id) },
+    !isFolder ? { label: 'Move to folder', icon: ICONS.folder, sub: [
+      f.folder ? { label: 'Main screen', icon: ICONS.grid, run: () => moveItem(id, '') } : null,
+      ...folders.map((x) => ({ label: x.name, icon: ICONS.folder, run: () => moveItem(id, x.id) })),
+      { label: 'New folder', icon: ICONS.plus, run: () => moveItem(id, '__new') },
+    ] } : null,
+    !isFolder && !isLink ? { label: 'Check now', icon: ICONS.refresh, run: () => checkNow(id) } : null,
+    !isFolder ? (isLink ? { label: 'Treat as an app (status dot)', icon: ICONS.pulse, run: () => setKind(id, 'app') } : { label: 'It’s a website (no dot)', icon: ICONS.globe, run: () => setKind(id, 'link') }) : null,
+    { label: 'Rearrange apps', icon: ICONS.grid, run: () => { if (!S.editing) toggleEdit(); } },
+    { label: 'Delete', icon: ICONS.x, danger: true, run: () => deleteItem(id) },
+  ], { className: 'tile-pop' });
+}
+
+// Tap a red/amber dot: why, and how to fix it
+function dotInfo(id, anchor) {
+  const f = find(id);
+  if (!f) return;
+  const s = S.status[id] || {};
+  const down = s.container ? s.container.state !== 'running' || s.container.health === 'unhealthy' : s.up === false;
+  const tips = [];
+  if (!s.container && s.error && /refused|unreachable|timed out|DNS|not found/i.test(s.error)) tips.push('The dashboard’s server couldn’t reach it. If it opens fine for you, it may only be reachable by a name or address the container can’t see: try the LAN IP, a port or ping check, or HOST_OVERRIDES.');
+  if (s.container && s.container.state === 'missing') tips.push('The linked container wasn’t found: it may have been renamed. Pick it again in the app’s editor.');
+  popover(anchor, [
+    { node: el('div', { class: 'pop-h' }, el('i', { class: `pop-dot ${down ? 'down' : 'ok'}` }), f.item.name) },
+    { node: el('div', { class: 'pop-txt' }, statusText(s)) },
+    ...tips.map((x) => ({ node: el('div', { class: 'pop-txt muted small' }, x) })),
+    { label: 'Check again', icon: ICONS.refresh, run: () => checkNow(id, anchor) },
+    S.me.canEdit && !s.container ? { label: 'It’s a website — hide the dot', icon: ICONS.globe, run: () => setKind(id, 'link') } : null,
+    S.me.canEdit ? { label: 'Change how it’s checked', icon: ICONS.edit, run: () => editApp(id) } : null,
+  ], { className: 'dot-pop' });
+}
+
 function addFolder() {
   const f = { id: newId(), type: 'folder', name: 'New Folder', items: [] };
   S.cfg.items.push(f);
@@ -1144,7 +1282,7 @@ export async function editApp(id, intoFolder = null) {
   const m = modal({
     title: existing ? `Edit ${a.name}` : 'Add app', body,
     actions: [
-      existing ? el('button', { class: 'btn danger left', onclick: async () => { if (await confirmBox(`Delete “${a.name}”?`)) { removeById(a.id); save(); renderApps(); refreshFolder(); m.close(); } } }, 'Delete') : null,
+      existing ? el('button', { class: 'btn danger left', onclick: () => { m.close(); deleteItem(a.id); } }, 'Delete') : null,
       el('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
       el('button', { class: 'btn primary', onclick: commit }, existing ? 'Save' : 'Add'),
     ],
@@ -1191,8 +1329,8 @@ async function autoIcon(a) {
 }
 
 // ------------------------------------------------------------------ status dots
-async function loadStatus() {
-  try { S.status = await api('GET', `/api/u/${slug}/status`); } catch { return; }
+async function loadStatus(fresh) {
+  try { S.status = await api('GET', `/api/u/${slug}/status${fresh && S.me.canEdit ? '?fresh=1' : ''}`); } catch { return; }
   applyStatus();
 }
 function applyStatus() {

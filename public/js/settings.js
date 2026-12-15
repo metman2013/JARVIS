@@ -10,9 +10,10 @@ const THEME_INFO = {
 const TABS = [['look', 'Look'], ['widgets', 'Widgets'], ['apps', 'Apps & Docker'], ['alerts', 'Alerts'], ['import', 'Import / Backup'], ['account', 'Security'], ['pages', 'Pages']];
 let drawer = null, tab = 'look';
 
-export function openSettings(which) {
+export function openSettings(which, focus) {
   if (which) tab = which;
-  if (drawer) { drawTab(); return; }
+  if (drawer) { drawTab(); focusSection(focus); return; }
+  setTimeout(() => focusSection(focus), 60);
   const close = () => {
     if (!drawer) return;
     const w = drawer.wrap; // keep a reference: the timer must remove this exact overlay
@@ -32,6 +33,16 @@ export function openSettings(which) {
   requestAnimationFrame(() => wrap.classList.add('open'));
   drawer = { wrap, nav, body, close };
   drawTab();
+}
+
+// Scroll to a section by its heading and flash it (widget ⚙ buttons, settings search)
+function focusSection(title) {
+  if (!title || !drawer) return;
+  const h = [...drawer.body.querySelectorAll('.set-sec > h3')].find((x) => x.textContent.trim().toLowerCase() === String(title).toLowerCase());
+  if (!h) return;
+  const sec = h.parentElement;
+  sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  sec.classList.remove('flash'); void sec.offsetWidth; sec.classList.add('flash');
 }
 
 function drawTab() {
