@@ -1,4 +1,4 @@
-import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo } from './common.js';
+import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo, registerApp, isOffline, isInstalled, canInstall, installApp, clearOfflineCache } from './common.js';
 import { openSettings } from './settings.js';
 
 const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean)[0] || '');
@@ -13,7 +13,11 @@ async function boot() {
     [S.me, S.info] = await Promise.all([api('GET', `/api/u/${slug}/me`), api('GET', '/api/info')]);
   } catch (e) {
     document.body.classList.remove('loading');
-    $('#app').replaceChildren(el('div', { class: 'center-msg' }, el('h1', {}, 'Page not found'), el('a', { href: '/' }, 'Back to all pages')));
+    const lost = !e.status; // no answer at all (offline, Tailscale off) vs. a real "no such page"
+    $('#app').replaceChildren(el('div', { class: 'center-msg' },
+      el('h1', {}, lost ? 'Can’t reach the dashboard' : 'Page not found'),
+      lost ? el('p', { class: 'muted' }, 'Check that you’re on the home network or Tailscale is connected.') : null,
+      lost ? el('button', { class: 'btn primary', onclick: () => location.reload() }, 'Try again') : el('a', { href: '/' }, 'Back to all pages')));
     return;
   }
   if (!S.me.canView) {
@@ -28,6 +32,24 @@ async function boot() {
   startTimers();
   document.body.classList.remove('loading');
   if (S.me.promptPassword) setTimeout(firstPasswordPrompt, 600);
+  // Home-screen shortcuts: ?edit=1 / ?settings=1
+  const q = new URLSearchParams(location.search);
+  if (q.has('edit') && S.me.canEdit && !S.editing) toggleEdit();
+  if (q.has('settings') && S.me.canEdit) openSettings();
+  if (q.has('edit') || q.has('settings') || q.has('app')) history.replaceState(null, '', location.pathname);
+}
+registerApp();
+// Offline banner: shown while answers come from the saved copy
+window.addEventListener('jarvis-offline', () => renderOfflineBar());
+window.addEventListener('online', () => { reloadWidgets(); });
+function renderOfflineBar() {
+  let bar = $('#offline-bar');
+  if (!isOffline()) { if (bar) bar.remove(); return; }
+  if (bar) return;
+  bar = el('div', { id: 'offline-bar', class: 'offline-bar', role: 'status' },
+    el('span', {}, 'Offline — showing the last saved view. Connect to home Wi-Fi or Tailscale to update.'),
+    el('button', { class: 'btn small', onclick: () => location.reload() }, 'Retry'));
+  document.body.append(bar);
 }
 
 // First visit to a page with no password (PAGE_PASSWORD_PROMPT=true): ask its owner to lock it.
@@ -83,6 +105,9 @@ export function applyTheme(cfg) {
   document.documentElement.style.setProperty('--bg-blur', `${a.bgBlur || 0}px`);
   $('#custom-css').textContent = a.customCss || '';
   document.title = a.title || cfg.name || 'Dashboard';
+  const tc = { jarvis: '#03121c', floral: '#fff0f5', midnight: '#0d1020', daylight: '#f4f7fb' }[cfg.theme];
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta && tc) meta.content = tc;
   setBackground(cfg);
 }
 
@@ -185,11 +210,28 @@ function toggleProfileMenu(btn) {
     users.map((u) => el('a', { class: `pm-item${u.slug === slug ? ' current' : ''}`, href: `/${u.slug}`, role: 'menuitem' },
       avatar(u, 'small'), el('span', { class: 'grow' }, el('b', {}, u.name), el('span', { class: 'muted small' }, ` /${u.slug}`)),
       u.private ? svg(ICONS.lock) : null, u.slug === slug ? svg(ICONS.check) : null)),
-    el('a', { class: 'pm-item pm-all', href: '/' }, svg(ICONS.grid), el('span', {}, 'All profiles')));
+    el('a', { class: 'pm-item pm-all', href: '/' }, svg(ICONS.grid), el('span', {}, 'All profiles')),
+    !isInstalled() ? el('button', { class: 'pm-item pm-all', onclick: () => { menu.remove(); installPrompt(); } }, svg(ICONS.install), el('span', {}, 'Install as app')) : null);
   btn.parentElement.append(menu);
   const off = (e) => { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('click', off); document.removeEventListener('keydown', esc); } };
   const esc = (e) => { if (e.key === 'Escape') off({ target: document.body }); };
   setTimeout(() => { document.addEventListener('click', off); document.addEventListener('keydown', esc); }, 0);
+}
+
+// Install as an app: Chrome gives us a prompt; otherwise explain the browser menu route.
+export async function installPrompt() {
+  if (canInstall()) { if (await installApp()) toast('Installed — look for it on your home screen', 'ok'); return; }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  modal({
+    title: 'Install as an app', className: 'small',
+    body: [
+      el('p', {}, ios
+        ? 'In Safari, tap the Share button, then “Add to Home Screen”.'
+        : 'Open your browser menu (⋮) and choose “Install app” or “Add to Home screen”. On a computer, use the install icon at the right of the address bar.'),
+      window.isSecureContext ? null : el('p', { class: 'warn small' }, 'Installing needs a secure (https://) address. Open the dashboard through your https domain (for example home.koeble.dev), not an IP address.'),
+      el('p', { class: 'muted small' }, 'The app opens full screen with its own icon, shows the last saved view when you’re away from home, and can send you alerts when something goes down.'),
+    ],
+  });
 }
 
 export function loginModal() {

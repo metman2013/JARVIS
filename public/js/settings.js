@@ -1,4 +1,4 @@
-import { $, $$, el, svg, api, iconSrc, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS } from './common.js';
+import { $, $$, el, svg, api, iconSrc, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, clearOfflineCache } from './common.js';
 import { S, save, render, renderApps, reloadWidgets, iconNode, loginModal, loadServices } from './dash.js';
 
 const THEME_INFO = {
@@ -541,7 +541,7 @@ function account() {
         S.cfg.private = v; save();
       })),
     section('Session',
-      el('button', { class: 'btn small', onclick: async () => { await api('POST', '/api/logout'); location.reload(); } }, svg(ICONS.logout), 'Log out')));
+      el('button', { class: 'btn small', onclick: async () => { await api('POST', '/api/logout'); await clearOfflineCache(); location.reload(); } }, svg(ICONS.logout), 'Log out')));
 }
 
 // ------------------------------------------------------------------ Pages (admin)

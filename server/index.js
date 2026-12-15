@@ -38,6 +38,13 @@ app.use('/static', express.static(PUBLIC, { setHeaders: revalidate }));
 app.use('/uploads', express.static(store.DIRS.uploads, { maxAge: '30d', setHeaders: noScript }));
 app.use('/icons', express.static(store.DIRS.icons, { maxAge: '30d', setHeaders: noScript }));
 app.use('/themes', express.static(store.DIRS.themes, { setHeaders: revalidate }), express.static(path.join(PUBLIC, 'themes'), { setHeaders: revalidate }));
+app.use('/app-icons', express.static(path.join(PUBLIC, 'app-icons'), { maxAge: '7d' }));
+// Service worker: served from the root so it can control every page (offline view + push notifications)
+app.get('/sw.js', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.sendFile(path.join(PUBLIC, 'sw.js'));
+});
 app.get('/health', (req, res) => res.json({ ok: true, build: BUILD.number, commit: BUILD.sha }));
 app.get('/favicon.ico', (req, res) => res.sendFile(path.join(PUBLIC, 'favicon.svg')));
 
@@ -405,11 +412,61 @@ const sendPage = (file) => (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(path.join(PUBLIC, file));
 };
+
+// ---------- installable app (PWA): one installable app per page
+const APP_COLORS = { jarvis: ['#03121c', '#03121c'], floral: ['#fff0f5', '#fff0f5'], midnight: ['#0d1020', '#0d1020'], daylight: ['#f4f7fb', '#f4f7fb'] };
+const appTheme = (u) => (APP_COLORS[u.theme] ? u.theme : 'midnight');
+const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+app.get('/:slug/manifest.webmanifest', (req, res) => {
+  const u = store.getUser(req.params.slug);
+  if (!u) return res.status(404).json({ error: 'No such page' });
+  const t = appTheme(u), [bg, theme] = APP_COLORS[t];
+  const title = (u.appearance && u.appearance.title) || u.name || u.slug;
+  res.setHeader('Content-Type', 'application/manifest+json');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.json({
+    id: `/${u.slug}`,
+    name: title === u.name ? title : `${u.name} · ${title}`,
+    short_name: u.name || u.slug,
+    description: 'Home dashboard',
+    start_url: `/${u.slug}?app=1`,
+    scope: '/',
+    display: 'standalone',
+    orientation: 'any',
+    background_color: bg,
+    theme_color: theme,
+    icons: [
+      { src: `/app-icons/${t}-192.png`, sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: `/app-icons/${t}-512.png`, sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: `/app-icons/${t}-maskable-512.png`, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+    shortcuts: [
+      { name: 'Edit dashboard', url: `/${u.slug}?edit=1`, icons: [{ src: `/app-icons/${t}-192.png`, sizes: '192x192' }] },
+      { name: 'Settings', url: `/${u.slug}?settings=1`, icons: [{ src: `/app-icons/${t}-192.png`, sizes: '192x192' }] },
+    ],
+  });
+});
+let dashHtml = null;
+const dashPage = (req, res) => {
+  const u = store.getUser(req.params.slug);
+  if (!dashHtml || process.env.NODE_ENV === 'development') dashHtml = fs.readFileSync(path.join(PUBLIC, 'dash.html'), 'utf8');
+  const t = appTheme(u);
+  const tags = [
+    `<link rel="manifest" href="/${esc(u.slug)}/manifest.webmanifest">`,
+    `<link rel="apple-touch-icon" href="/app-icons/${t}-apple-180.png">`,
+    `<meta name="theme-color" content="${APP_COLORS[t][1]}">`,
+    `<meta name="mobile-web-app-capable" content="yes">`,
+    `<meta name="apple-mobile-web-app-capable" content="yes">`,
+    `<meta name="apple-mobile-web-app-title" content="${esc(u.name || u.slug)}">`,
+  ].join('\n  ');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.type('html').send(dashHtml.replace('<!--app-->', tags));
+};
 app.get('/', (req, res, next) => {
   if (DEFAULT_USER && store.getUser(DEFAULT_USER)) return res.redirect(302, '/' + DEFAULT_USER);
   next();
 }, sendPage('index.html'));
-app.get('/:slug', (req, res, next) => (store.getUser(req.params.slug) ? next() : res.status(404).sendFile(path.join(PUBLIC, 'index.html'))), sendPage('dash.html'));
+app.get('/:slug', (req, res, next) => (store.getUser(req.params.slug) ? next() : res.status(404).sendFile(path.join(PUBLIC, 'index.html'))), dashPage);
 app.get('/:slug/', (req, res) => res.redirect(301, '/' + req.params.slug));
 app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
 

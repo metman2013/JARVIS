@@ -395,3 +395,6 @@ hr { border: 0; border-top: 1px solid var(--panel-border); margin: 14px 0; }
 .sv-type { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; padding: 3px 7px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); white-space: nowrap; }
 .sv-test { margin-top: 10px; display: flex; flex-direction: column; gap: 2px; }
 .sv-test:empty { display: none; }
+
+/* offline banner (installed app away from home) */
+.offline-bar { position: fixed; left: 50%; transform: translateX(-50%); width: max-content; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 90; display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-radius: 14px; background: var(--bg-2); border: 1px solid var(--warn); color: var(--text); font-size: 13.5px; box-shadow: 0 10px 30px rgba(0,0,0,.35); max-width: calc(100vw - 24px); }
