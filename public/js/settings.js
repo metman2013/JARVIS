@@ -10,10 +10,56 @@ export const THEME_INFO = {
 const TABS = [['look', 'Look'], ['widgets', 'Widgets'], ['apps', 'Apps & Docker'], ['alerts', 'Alerts'], ['import', 'Import / Backup'], ['account', 'Security'], ['pages', 'Pages']];
 let drawer = null, tab = 'look';
 
-export function openSettings(which, focus) {
+// Every settings section, with words people might search for. Used by the search box in Settings
+// and by the dashboard's search box (type "weather" or "password" there to jump straight in).
+export const SETTINGS_INDEX = [
+  ['look', 'This page', 'name rename address slug url link page'],
+  ['look', 'Theme', 'theme look colors colours jarvis floral cats dark light midnight daylight'],
+  ['look', 'Header', 'title subtitle greeting briefing good morning sir name'],
+  ['look', 'App icons', 'icon icons style size shape labels hexagon round cards tiles new tab clock 24 seconds'],
+  ['look', 'Phones', 'phone mobile tablet tabs layout swipe'],
+  ['look', 'Background pictures', 'background wallpaper picture image photo dim blur rotate slideshow'],
+  ['look', 'Custom CSS', 'css custom style code'],
+  ['widgets', 'Search bar', 'search engine google duckduckgo bing brave'],
+  ['widgets', 'Weather', 'weather location city zip forecast units fahrenheit celsius'],
+  ['widgets', 'Personal weather station', 'ambient weather station mac api key backyard'],
+  ['widgets', 'Calendar', 'calendar ics ical google outlook feed events agenda'],
+  ['widgets', 'Server stats', 'server stats cpu memory ram disk temperature load'],
+  ['widgets', 'Docker containers', 'docker containers widget running stopped'],
+  ['widgets', 'Services', 'services monitor uptime kuma proxmox home assistant port ping tcp http'],
+  ['apps', 'Organize', 'sort a-z alphabetical missing icons store icons locally'],
+  ['apps', 'Online status dots', 'status dots red green offline online check host overrides caddy'],
+  ['apps', 'Docker containers', 'docker add containers labels all apps'],
+  ['alerts', 'Alerts on this device', 'alerts notifications notify push phone down offline'],
+  ['alerts', 'Devices getting alerts for this page', 'devices phones alerts remove'],
+  ['import', 'Import from Heimdall', 'heimdall import migrate'],
+  ['import', 'Backup & restore', 'backup export restore json download'],
+  ['account', 'Trusted network', 'trusted network home tailscale lan skip password', 'Who can edit this page'],
+  ['account', 'Who can edit this page', 'password lock change password edit protect'],
+  ['account', 'Privacy', 'private hide view password to view'],
+  ['account', 'Session', 'log out logout sign out'],
+  ['pages', 'All pages', 'pages profiles users people delete remove wife boss'],
+  ['pages', 'Add a page', 'add page new page profile user'],
+];
+const words = (q) => String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+export function searchSettings(q, limit = 8) {
+  const w = words(q);
+  if (!w.length) return [];
+  const tabName = Object.fromEntries(TABS);
+  return SETTINGS_INDEX.map(([t, title, kw, alt], i) => {
+    const tw = words(title.replace(/[^\w ]/g, ' ')), kws = words(kw), all = [...tw, ...kws, ...words(tabName[t])];
+    // every typed word must start some word of the entry ("add" finds "add a page", not "address")
+    if (!w.every((x) => all.some((y) => y.startsWith(x)))) return null;
+    const pos = kws.findIndex((y) => y.startsWith(w[0]));
+    const score = (tw.some((y) => y.startsWith(w[0])) ? 10 : 0) + (pos < 0 ? 0 : 5 / (1 + pos)) - i / 1000;
+    return { tab: t, tabName: tabName[t], title, alt, score };
+  }).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+export function openSettings(which, focus, alt) {
   if (which) tab = which;
-  if (drawer) { drawTab(); focusSection(focus); return; }
-  setTimeout(() => focusSection(focus), 60);
+  if (drawer) { drawer.find.value = ''; drawTab(); focusSection(focus, alt); return; }
+  setTimeout(() => focusSection(focus, alt), 60);
   const close = () => {
     if (!drawer) return;
     const w = drawer.wrap; // keep a reference: the timer must remove this exact overlay
@@ -25,30 +71,49 @@ export function openSettings(which, focus) {
   const onKey = (e) => { if (e.key === 'Escape' && !$('.modal-wrap')) close(); };
   const nav = el('nav', { class: 'tabs' });
   const body = el('div', { class: 'drawer-b' });
+  const find = el('input', { type: 'search', class: 'set-find', placeholder: 'Find a setting…', autocomplete: 'off', spellcheck: 'false' });
+  find.addEventListener('input', () => drawFind());
+  find.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { const b = drawer.body.querySelector('.find-r'); if (b) b.click(); }
+    if (e.key === 'Escape' && find.value) { e.stopPropagation(); find.value = ''; drawFind(); }
+  });
   const aside = el('aside', { class: 'drawer panel' },
-    el('header', { class: 'modal-h' }, el('h2', {}, 'Settings'), el('button', { class: 'icon-btn', onclick: close }, svg(ICONS.x))), nav, body);
+    el('header', { class: 'modal-h' }, el('h2', {}, 'Settings'), el('button', { class: 'icon-btn', onclick: close }, svg(ICONS.x))),
+    el('div', { class: 'set-find-w' }, svg(ICONS.search), find), nav, body);
   const wrap = el('div', { class: 'drawer-wrap', onmousedown: (e) => { if (e.target === wrap) close(); } }, aside);
   document.body.append(wrap);
   document.addEventListener('keydown', onKey);
   requestAnimationFrame(() => wrap.classList.add('open'));
-  drawer = { wrap, nav, body, close };
+  drawer = { wrap, nav, body, close, find };
   drawTab();
+}
+
+// Search results replace the tab content while the "Find a setting" box has text
+function drawFind() {
+  const q = drawer.find.value.trim();
+  if (!q) return drawTab();
+  const hits = searchSettings(q, 20);
+  drawer.nav.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+  drawer.body.replaceChildren(el('div', { class: 'find-list' },
+    ...(hits.length ? hits.map((h) => el('button', { class: 'find-r', onclick: () => { drawer.find.value = ''; tab = h.tab; drawTab(); setTimeout(() => focusSection(h.title, h.alt), 30); } },
+      el('b', {}, h.title), el('span', { class: 'muted small' }, h.tabName))) : [el('p', { class: 'muted' }, `Nothing matches “${q}”.`)])));
 }
 
 export function closeSettings() { if (drawer) drawer.close(); }
 
 // Scroll to a section by its heading and flash it (widget ⚙ buttons, settings search)
-function focusSection(title) {
-  if (!title || !drawer) return;
+function focusSection(title, alt) {
+  if (!title || !drawer) return false;
   const h = [...drawer.body.querySelectorAll('.set-sec > h3')].find((x) => x.textContent.trim().toLowerCase() === String(title).toLowerCase());
-  if (!h) return;
+  if (!h) return alt ? focusSection(alt) : false;
   const sec = h.parentElement;
   sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
   sec.classList.remove('flash'); void sec.offsetWidth; sec.classList.add('flash');
+  return true;
 }
 
 function drawTab() {
-  drawer.nav.replaceChildren(...TABS.map(([k, l]) => el('button', { class: `tab${k === tab ? ' active' : ''}`, onclick: () => { tab = k; drawTab(); } }, l)));
+  drawer.nav.replaceChildren(...TABS.map(([k, l]) => el('button', { class: `tab${k === tab ? ' active' : ''}`, onclick: () => { tab = k; drawer.find.value = ''; drawTab(); } }, l)));
   const fn = { look, widgets, apps, alerts, import: importTab, account, pages }[tab];
   drawer.body.replaceChildren(fn());
   drawer.body.scrollTop = 0;
@@ -419,7 +484,7 @@ function apps() {
   };
   return el('div', {},
     section('Organize',
-      el('p', { class: 'muted small' }, 'Tip: click the pencil, then drag an app onto another app to make a folder (like a phone). Drag onto the edge of a tile to reorder.'),
+      el('p', { class: 'muted small' }, 'Tip: hold an app for its menu. Hold and drag to rearrange; drop it on another app to make a folder (like a phone). While editing you can also paste a web address to add it.'),
       el('div', { class: 'btn-row' },
         el('button', { class: 'btn small', onclick: () => { S.cfg.items.sort((x, y) => (x.type === y.type ? x.name.localeCompare(y.name) : x.type === 'folder' ? -1 : 1)); S.cfg.items.forEach((f) => f.type === 'folder' && f.items.sort((x, y) => x.name.localeCompare(y.name))); save(); renderApps(); toast('Sorted', 'ok'); } }, 'Sort A–Z'),
         el('button', { class: 'btn small', onclick: (e) => fixIcons(e.currentTarget) }, 'Find missing icons'),

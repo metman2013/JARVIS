@@ -2,13 +2,15 @@
 
 A self-hosted home dashboard to replace Heimdall. Each person gets their own page, for example `home.koeble.dev/me` and `home.koeble.dev/wife`, with its own apps, widgets, theme and background pictures.
 
-- **App grid like a phone home screen**: rounded, round, hexagon, card (Heimdall-style) or minimal icons. In edit mode the icons jiggle; drag an app onto another app to make a **folder**, or drag it to the edge of a tile to reorder. Long-press on a phone to start editing.
+- **App grid like a phone home screen**: rounded, round, hexagon, card (Heimdall-style) or minimal icons. Hold an app for its menu, or hold and drag it: drop it on another app to make a **folder**, or beside a tile to reorder. Deletes and moves can be undone.
+- **Installable app** for phones, tablets and computers, with a **phone layout** (a tab per widget, swipe between them, pull down to refresh) and **alerts** on your phone when an app or service goes down.
+- **Quick add**: paste a web address and the name, icon and type fill in by themselves. Running Docker containers that aren't on the page yet are suggested while you edit. A new page opens a short setup guide.
 - **Widgets**: clock with a greeting, weather (Open-Meteo, no API key), calendar (any iCal/.ics feed: Google, iCloud, Outlook, Nextcloud; recurring events supported), server stats (CPU, RAM, temperature, disks, network, uptime) and a Docker container list.
 - **Docker**: add running containers as apps in one click. Their links are built from `HOST_IP` and the published port. Linked tiles show the container's state, and every app gets an online/offline dot (checked from the server, so LAN addresses work).
 - **Themes**: `jarvis` (Tron / Iron Man HUD with an arc-reactor clock and a boot sequence), `floral` (pastels, flowers and a cat), `midnight` and `daylight`. You can also add live custom CSS, or drop your own theme `.css` files into `/data/themes`.
 - **Background pictures**: upload several and have them rotate, with dim and blur controls.
 - **Heimdall import** that keeps names, links, colours, **icons** and tags (tags become folders).
-- **Search bar** that finds your apps as you type, or searches the web. Press `/` to focus it.
+- **Search bar** that finds your apps, settings (type `weather` or `password`) and actions (`add folder`, `check`, another person's name), or searches the web. Press `/` or `Ctrl+K` to focus it.
 - **Multi-user** with optional per-page passwords, private pages, and an admin password.
 - All changes save instantly, with no restart. Backup and restore are per page.
 
@@ -29,6 +31,7 @@ A self-hosted home dashboard to replace Heimdall. Each person gets their own pag
    | `DISK_PATHS` | Disks for the stats widget, as `Label:/path` (paths inside the container), for example `System:/host/root,Media:/host/media` (and mount `/mnt/media:/host/media:ro`). |
    | `HOST_OVERRIDES` | `koeble.dev:192.168.1.12` sends status checks for that domain and all its subdomains straight to Caddy. Use this when apps are linked by domain and the container can't resolve or reach them. |
    | `HOST_NAME` | Optional name shown on the stats widget. |
+   | `PUSH_CONTACT` | Optional `mailto:` or `https:` address given to the phone push services with each alert. It defaults to this project's GitHub page. |
 4. To import from Heimdall with its exact icons, uncomment the `/heimdall` volume and point it at Heimdall's config folder (the folder that contains `www/app.sqlite`).
 5. Deploy, then open `http://192.168.1.12`.
 
@@ -52,7 +55,7 @@ home.koeble.dev {
     reverse_proxy 192.168.1.12:80
 }
 ```
-Each page is a path on that domain, for example `home.koeble.dev/me` and `home.koeble.dev/wife`. Because this is reachable from the internet, set `ADMIN_PASSWORD`, and consider giving each page its own password (Settings → Security). Pages can also be marked **private** so a password is needed even to view them.
+Each page is a path on that domain, for example `home.koeble.dev/me` and `home.koeble.dev/wife`. If the domain is only reachable at home and over Tailscale, `TRUSTED_NETWORKS` (LAN plus `100.64.0.0/10`) is all you need. If it is reachable from the internet, also set `ADMIN_PASSWORD` and consider giving each page its own password (Settings → Security). Keeping the HTTPS domain matters for phones: installing the app and getting alerts only work over HTTPS. Pages can also be marked **private** so a password is needed even to view them.
 
 ## Using it at work (per-page passwords)
 
@@ -103,13 +106,21 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
 
 ## Using it
 
-- **✎ (pencil)** turns on edit mode, and so does holding any tile. In edit mode you can add apps or folders, drag to arrange, click a tile to edit it, or click **×** to delete it. To finish, click any empty spot, press **Esc**, or click ✓.
+- **Hold an app** (or right-click it) for a menu: **Edit**, **Move to folder**, **Check now**, **It's a website / It's an app**, **Rearrange apps** and **Delete**. Hold and then drag to move it straight away. Deleting or moving shows an **Undo** button for a few seconds.
+- **✎ (pencil)** turns on edit mode: add apps or folders, drag to arrange, click a tile to edit it, or click **×** to delete it. To finish, click any empty spot, press **Esc**, or click ✓.
+- **Adding apps**: in edit mode, paste a web address anywhere on the page (or type it in the search box and pick **Add … to the page**). The dashboard opens the site to get its name and icon. Home-network addresses become apps with a status dot; anything else becomes a website link. A **From Docker** row shows running containers with a web port that aren't on the page yet: tap one to add it, or **×** to stop suggesting it.
+- **Red dot**: tap it to see why the app looks offline, check again, change how it is checked, or mark it as a website.
+- **⚙ on each widget** opens that widget's settings. Settings also has a **Find a setting** box.
+- **Setup guide**: a new, empty page asks for its name, look, weather location, apps and (where page passwords are used) a password. Run it again from Settings → Look.
 - **Icons**: type `di:<name>` to use dashboard-icons (for example `di:sonarr`), paste a URL, upload a file, use **Find icon**, or use **Use site icon**. **Save locally** downloads the icon so it works offline.
 - **⚙ Settings**
   - **Look**: theme, icon style and size, title, greeting, background pictures, custom CSS.
   - **Widgets**: weather location, calendar feeds, which column each widget is in, and whether stats and Docker are visible without logging in.
   - **Apps & Docker**: add containers, sort A–Z, find missing icons.
   - **Pages** (admin): add, rename or delete pages, or copy one page's apps to a new page.
+- **Install as an app**: open your page in the browser, then the profile picture (top right) → **Install as app**. Chrome and Edge on Android and computers install it directly; on iPhone and iPad use Safari → Share → **Add to Home Screen**. It opens full screen on your own page, has **Edit** and **Settings** shortcuts on a long-press of its icon, and shows the last loaded page with an "offline" bar if the dashboard can't be reached (for example, with Tailscale off). Installing needs HTTPS, so use `https://home.koeble.dev/<page>` rather than the IP address.
+- **Phones and tablets**: a phone (and a tablet held upright) shows **Home** (search and apps) plus one tab per widget along the bottom; swipe left or right to switch and pull down to refresh. Red badges on the tabs count what's down. Prefer one long page? Settings → Look → **Phones**.
+- **Alerts** (Settings → **Alerts**): turn them on on each phone or computer that should get them. You'll get a notification when an app or a service on the page stays down for two checks in a row (about two minutes), and another when it's back; choose which of these you want per device. **Send a test** checks it works. Alerts need the HTTPS address, and on iPhone/iPad the dashboard must be installed to the Home Screen first (iOS 16.4 or newer). Alerts are delivered through the browser maker's push service (Google, Apple, Mozilla), which is the only way to reach a phone that isn't open; the dashboard itself stays private behind Caddy and Tailscale. The keys it uses are stored in `/data/.vapid.json`.
 - **Calendar**: in Google Calendar, go to Settings → your calendar → **Integrate calendar** → **Secret address in iCal format** (it ends in `/private-…/basic.ics`). The "Public address" gives HTTP 401 unless the calendar is public.
 - **Ambient Weather station**: Settings → Widgets → **Personal weather station**. Paste the API key and Application key from ambientweather.net → Account → API Keys. If the account has more than one station, enter the one you want in **Station MAC address**. Any format works (`00:0E:C6:20:0F:7B`, dashes, or no separators), or pick it from the list after **Connect & test**. Live readings (temperature, wind and gust, rain, pressure, UV, indoor) replace the current conditions. The forecast still comes from Open-Meteo. The keys are never sent to people viewing the page without edit rights.
 - **App or website**: each link has a **Type** in its editor. **Apps** (self-hosted) get a green or red dot. **Websites** (Gemini, Gmail…) are never checked. Links left on **Automatic** count as apps when they point to your home network: LAN or Tailscale IPs, `.local`/`.lan`/`.ts.net` names, your `HOST_OVERRIDES` domains, or a matching container. Everything else counts as a website.
@@ -131,11 +142,12 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
 npm install
 DATA_DIR=./data PORT=8080 npm run dev     # http://localhost:8080
 ```
-Requires Node 22.13 or newer (it uses the built-in `node:sqlite` for the Heimdall import). The only dependency is Express. The frontend is plain JavaScript modules with no build step.
+Requires Node 22.13 or newer (it uses the built-in `node:sqlite` for the Heimdall import). The dependencies are Express and web-push. The frontend is plain JavaScript modules with no build step.
 
 ```
 server/   index.js (routes) · store.js (JSON files in /data) · auth.js · docker.js · stats.js
           weather.js · calendar.js (iCal + recurrence) · heimdall.js · icons.js · net.js
-public/   dash.html + js/dash.js (dashboard) · js/settings.js · js/common.js
-          css/base.css · themes/*.css · index.html (page picker)
+          monitors.js (checks, Uptime Kuma, Proxmox, Home Assistant) · push.js (alerts)
+public/   dash.html + js/dash.js (dashboard) · js/settings.js · js/wizard.js · js/common.js
+          sw.js (offline copy, alerts) · app-icons/ · css/base.css · themes/*.css · index.html (page picker)
 ```

@@ -533,3 +533,15 @@ input.busy { background-image: linear-gradient(90deg, transparent, color-mix(in 
 .wiz-done { margin: 4px 0 0; font-size: 22px; }
 .wiz-tips { margin: 0; padding-left: 18px; display: grid; gap: 8px; color: var(--muted); }
 .wiz-tips b { color: var(--text); }
+
+/* Settings: find box and results */
+.set-find-w { position: relative; margin: 2px 18px 8px; flex: none; }
+.set-find-w > svg { position: absolute; left: 12px; z-index: 1; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.set-find-w input.set-find { width: 100%; padding-left: 38px !important; }
+.find-list { display: flex; flex-direction: column; gap: 6px; }
+.find-r { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.find-r:hover, .find-r:focus-visible { border-color: var(--accent); }
+.find-r:first-child { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+/* Command results in the dashboard search */
+.sr-cmd .sr-icon { color: var(--accent); display: grid; place-items: center; }
+.sr-cmd .sr-icon svg { width: 18px; height: 18px; }

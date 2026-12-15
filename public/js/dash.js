@@ -1,5 +1,5 @@
 import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo, popover, registerApp, isOffline, isInstalled, canInstall, installApp, clearOfflineCache } from './common.js';
-import { openSettings } from './settings.js';
+import { openSettings, searchSettings } from './settings.js';
 import { shouldRunWizard, runWizard } from './wizard.js';
 
 const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean)[0] || '');
@@ -278,34 +278,69 @@ function allApps() {
 }
 function searchBox() {
   const s = S.cfg.widgets.search;
-  const input = el('input', { type: 'search', placeholder: 'Search apps or the web…  ( / )', autocomplete: 'off', spellcheck: 'false' });
+  const input = el('input', { type: 'search', placeholder: 'Search apps, settings or the web…  ( / )', autocomplete: 'off', spellcheck: 'false' });
   const list = el('div', { class: 'search-results' });
   let sel = 0, results = [];
   const web = (q) => (s.engine === 'custom' && s.customUrl ? (s.customUrl.includes('%s') ? s.customUrl.replace('%s', encodeURIComponent(q)) : s.customUrl + encodeURIComponent(q)) : (ENGINES[s.engine] || ENGINES.google) + encodeURIComponent(q));
+  const done = () => { input.value = ''; draw(); input.blur(); };
   const draw = () => {
-    const q = input.value.trim().toLowerCase();
+    const raw = input.value.trim(), q = raw.toLowerCase();
     if (!q) { list.replaceChildren(); list.classList.remove('open'); return; }
-    results = allApps().filter((a) => a.name.toLowerCase().includes(q) || (a.url || '').toLowerCase().includes(q) || (a.description || '').toLowerCase().includes(q)).slice(0, 7);
-    results.sort((x, y) => (y.name.toLowerCase().startsWith(q) ? 1 : 0) - (x.name.toLowerCase().startsWith(q) ? 1 : 0));
-    results.push({ web: true, name: `Search the web for “${input.value.trim()}”`, url: web(input.value.trim()) });
+    const apps = allApps().filter((a) => a.name.toLowerCase().includes(q) || (a.url || '').toLowerCase().includes(q) || (a.description || '').toLowerCase().includes(q)).slice(0, 6);
+    apps.sort((x, y) => (y.name.toLowerCase().startsWith(q) ? 1 : 0) - (x.name.toLowerCase().startsWith(q) ? 1 : 0));
+    const cmds = commands(raw).slice(0, apps.length ? 4 : 6);
+    // A pasted address with no matching app: offer to add it first
+    results = looksLikeUrl(raw) && !apps.length ? [...cmds, ...apps] : [...apps, ...cmds];
+    results.push({ web: true, name: `Search the web for “${raw}”`, url: web(raw) });
     sel = Math.min(sel, results.length - 1);
-    list.replaceChildren(...results.map((r, i) => el('a', { class: `sr${i === sel ? ' sel' : ''}`, href: safeUrl(r.url), target: S.cfg.appearance.openInNewTab ? '_blank' : null, rel: 'noopener' },
-      r.web ? el('span', { class: 'sr-icon' }, svg(ICONS.search)) : el('span', { class: 'sr-icon' }, iconNode(r)),
-      el('span', { class: 'sr-name' }, r.name), r.folder ? el('span', { class: 'sr-folder' }, r.folder) : null)));
+    list.replaceChildren(...results.map((r, i) => el('a', {
+      class: `sr${i === sel ? ' sel' : ''}${r.run ? ' sr-cmd' : ''}`, href: r.run ? '#' : safeUrl(r.url), target: r.run ? null : S.cfg.appearance.openInNewTab ? '_blank' : null, rel: 'noopener',
+      onmousedown: r.run ? (e) => e.preventDefault() : null,
+      onclick: r.run ? (e) => { e.preventDefault(); done(); r.run(); } : null,
+    },
+      el('span', { class: 'sr-icon' }, r.web ? svg(ICONS.search) : r.run ? svg(r.icon || ICONS.bolt) : iconNode(r)),
+      el('span', { class: 'sr-name' }, r.name), r.folder ? el('span', { class: 'sr-folder' }, r.folder) : r.hint ? el('span', { class: 'sr-folder' }, r.hint) : null)));
     list.classList.add('open');
   };
   input.addEventListener('input', () => { sel = 0; draw(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, results.length - 1); draw(); e.preventDefault(); }
     else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
-    else if (e.key === 'Enter' && input.value.trim()) { const r = results[sel]; if (r) window.open(safeUrl(r.url), S.cfg.appearance.openInNewTab || r.web ? '_blank' : '_self', 'noopener'); input.value = ''; draw(); }
+    else if (e.key === 'Enter' && input.value.trim()) {
+      const r = results[sel];
+      if (r && r.run) { done(); r.run(); }
+      else { if (r) window.open(safeUrl(r.url), S.cfg.appearance.openInNewTab || r.web ? '_blank' : '_self', 'noopener'); input.value = ''; draw(); }
+    }
     else if (e.key === 'Escape') { input.value = ''; draw(); input.blur(); }
   });
   input.addEventListener('blur', () => setTimeout(() => list.classList.remove('open'), 200));
   input.addEventListener('focus', draw);
   return el('div', { class: 'search' }, el('span', { class: 'search-ic' }, svg(ICONS.search)), input, list);
 }
+// The search box doubles as a command bar: actions and settings that match what was typed.
+function commands(raw) {
+  const q = raw.toLowerCase(), w = q.split(/\s+/).filter(Boolean);
+  const edit = S.me.canEdit;
+  const ensureEdit = () => { if (!S.editing) toggleEdit(); };
+  const list = [
+    edit && looksLikeUrl(raw) ? { name: `Add ${raw} to the page`, icon: ICONS.plus, keys: '*', run: () => quickAdd(raw) } : null,
+    edit ? { name: 'Add an app', icon: ICONS.plus, keys: 'add app new link website tile', run: () => editApp(null) } : null,
+    edit ? { name: 'Add a folder', icon: ICONS.folder, keys: 'add folder new group', run: () => { ensureEdit(); addFolder(); } } : null,
+    edit ? { name: S.editing ? 'Done editing' : 'Edit the page', icon: ICONS.edit, keys: 'edit rearrange move arrange reorder done', run: toggleEdit } : null,
+    { name: 'Check all apps now', icon: ICONS.refresh, keys: 'check status refresh reload update dots offline online', run: async () => { await refreshAll(); } },
+    edit ? { name: 'Open settings', icon: ICONS.gear, keys: 'settings options preferences config', run: () => openSettings() } : null,
+    !isInstalled() ? { name: 'Install as an app', icon: ICONS.install, keys: 'install app home screen pwa phone', run: installPrompt } : null,
+    !edit ? { name: 'Log in to edit', icon: ICONS.lock, keys: 'login log in sign in password edit', run: loginModal } : null,
+    ...(S.info.users || []).filter((u) => u.slug !== slug).map((u) => ({ name: `Go to ${u.name}’s page`, icon: ICONS.home, keys: `switch page profile go ${u.name} ${u.slug}`, run: () => (location.href = '/' + encodeURIComponent(u.slug)) })),
+  ].filter(Boolean);
+  const hits = list.filter((c) => c.keys === '*' || w.every((x) => `${c.name} ${c.keys}`.toLowerCase().includes(x)));
+  if (edit) {
+    for (const h of searchSettings(raw, 3)) hits.push({ name: h.title, hint: `Settings · ${h.tabName}`, icon: ICONS.gear, run: () => openSettings(h.tab, h.title, h.alt) });
+  }
+  return hits;
+}
 document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { const i = $('.search input'); if (i) { e.preventDefault(); i.focus(); i.select(); } return; }
   if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !$('.modal-wrap')) {
     const i = $('.search input'); if (i) { e.preventDefault(); i.focus(); }
   }
@@ -800,7 +835,7 @@ function updateNavBadges() {
 })();
 async function refreshAll() {
   S.station = null;
-  await Promise.allSettled([loadWeather(), loadStation(), loadCalendar(), loadStats(), loadDocker(), loadServices(true), loadStatus()]);
+  await Promise.allSettled([loadWeather(), loadStation(), loadCalendar(), loadStats(), loadDocker(), loadServices(true), loadStatus(true)]);
   toast('Updated', 'ok');
 }
 
@@ -1214,7 +1249,7 @@ function tileMenu(t, id) {
     !isFolder ? { label: 'Move to folder', icon: ICONS.folder, sub: [
       f.folder ? { label: 'Main screen', icon: ICONS.grid, run: () => moveItem(id, '') } : null,
       ...folders.map((x) => ({ label: x.name, icon: ICONS.folder, run: () => moveItem(id, x.id) })),
-      { label: 'New folder', icon: ICONS.plus, run: () => moveItem(id, '__new') },
+      { label: 'Make a new folder', icon: ICONS.plus, run: () => moveItem(id, '__new') },
     ] } : null,
     !isFolder && !isLink ? { label: 'Check now', icon: ICONS.refresh, run: () => checkNow(id) } : null,
     !isFolder ? (isLink ? { label: 'Treat as an app (status dot)', icon: ICONS.pulse, run: () => setKind(id, 'app') } : { label: 'It’s a website (no dot)', icon: ICONS.globe, run: () => setKind(id, 'link') }) : null,
