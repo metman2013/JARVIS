@@ -164,12 +164,16 @@ export function render() {
   if (w.docker.enabled && (w.docker.public || S.me.canEdit)) place('docker', panel('docker', 'Containers', dockerBody()));
   if (w.services && w.services.enabled) place('services', panel('services', w.services.title || 'Services', el('div', { class: 'sv-body' }, loadingNode())));
 
-  const layout = el('main', { class: `layout${left.length ? '' : ' no-left'}${right.length ? '' : ' no-right'}` },
+  const tabs = a.phoneLayout !== 'scroll';
+  document.body.classList.toggle('phone-tabs', tabs && (left.length + right.length) > 0);
+  const layout = el('main', { class: `layout${left.length ? '' : ' no-left'}${right.length ? '' : ' no-right'}`, 'data-view': 'home' },
     left.length ? el('aside', { class: 'col col-left' }, left) : null,
     el('section', { class: 'center' }, hero(), S.cfg.appearance.briefing !== false ? el('div', { class: 'briefing', id: 'briefing' }) : null, el('div', { class: 'apps-grid', id: 'apps' })),
     right.length ? el('aside', { class: 'col col-right' }, right) : null);
 
-  $('#app').replaceChildren(topbar(), layout, statusbar());
+  const shown = [...left, ...right].map((n) => n.id.replace(/^w-/, ''));
+  $('#app').replaceChildren(topbar(), layout, statusbar(), tabs ? phoneNav(shown) : null);
+  setView(validView(sessionStorage.getItem(`view:${slug}`)), false);
   renderApps();
   renderWeather(); renderStats(); renderCalendar(); renderDocker(); applyStatus(); tickClock();
 }
@@ -184,8 +188,8 @@ function topbar() {
     S.cfg.widgets.search.enabled ? searchBox() : el('div'),
     el('div', { class: 'top-actions' },
       S.editing ? el('span', { id: 'save-ind', class: 'save-ind', 'data-state': saveState || 'saved' }, saveState === 'error' ? 'Not saved!' : 'Saved') : null,
-      S.editing ? el('button', { class: 'btn small', onclick: () => editApp(null) }, svg(ICONS.plus), 'App') : null,
-      S.editing ? el('button', { class: 'btn small', onclick: addFolder }, svg(ICONS.folder), 'Folder') : null,
+      S.editing ? el('button', { class: 'btn small add-b', title: 'Add app', onclick: () => editApp(null) }, svg(ICONS.plus), el('span', { class: 'lbl' }, 'App')) : null,
+      S.editing ? el('button', { class: 'btn small add-b', title: 'Add folder', onclick: addFolder }, svg(ICONS.folder), el('span', { class: 'lbl' }, 'Folder')) : null,
       canEdit ? el('button', { class: `icon-btn${S.editing ? ' active' : ''}`, title: S.editing ? 'Done editing' : 'Edit dashboard', onclick: toggleEdit }, svg(S.editing ? ICONS.check : ICONS.edit)) : null,
       canEdit ? el('button', { class: 'icon-btn', title: 'Settings', onclick: () => openSettings() }, svg(ICONS.gear)) : null,
       !canEdit ? el('button', { class: 'icon-btn', title: 'Log in to edit', onclick: loginModal }, svg(ICONS.lock)) : null,
@@ -674,6 +678,7 @@ function renderDocker() {
   if (d.error || !d.available) return box.replaceChildren(el('div', { class: 'muted small pad' }, d.error || 'Docker socket not mounted.'));
   const list = d.containers.filter((c) => !(S.cfg.widgets.docker.hideStopped && c.state !== 'running'));
   const running = d.containers.filter((c) => c.state === 'running').length;
+  updateNavBadges();
   $('#w-docker .panel-x').textContent = `${running}/${d.containers.length} up`;
   box.replaceChildren(el('div', { class: 'dk-list' }, list.map((c) => el(c.url ? 'a' : 'div', {
     class: `dk ${c.state} ${c.health}`, href: c.url ? safeUrl(c.url) : null, target: c.url ? '_blank' : null, rel: 'noopener', title: `${c.name}\n${c.status}`,
@@ -694,6 +699,7 @@ function renderServices() {
     const rows = d.flatMap((g) => g.rows || []);
     S.svcHealth = { total: rows.filter((r) => r.state && r.state !== 'maint').length, down: [...rows.filter((r) => r.state === 'down').map((r) => r.name), ...d.filter((g) => g.error).map((g) => g.name || g.type)] };
     renderBriefing();
+    updateNavBadges();
   }
   if (!box) return;
   if (!d) return box.replaceChildren(loadingNode());
@@ -716,6 +722,82 @@ function renderServices() {
       ...(g.rows || []).map(row),
       !g.error && !(g.rows || []).length ? el('div', { class: 'muted small', style: { padding: '2px 6px' } }, 'Nothing matched.') : null,
     ])));
+}
+
+// ---- phone tab bar: Home (clock, briefing, apps) + one tab per widget
+const VIEWS = [
+  ['weather', 'Weather', 'cloud'], ['calendar', 'Calendar', 'calendar'], ['services', 'Services', 'pulse'],
+  ['stats', 'System', 'cpu'], ['docker', 'Docker', 'box'],
+];
+const validView = (v) => (v && v !== 'home' && $(`#w-${v}`) ? v : 'home');
+function phoneNav(shown) {
+  const items = [['home', 'Home', 'home'], ...VIEWS.filter(([k]) => shown.includes(k))];
+  if (items.length < 2) return null;
+  return el('nav', { class: 'phone-nav', 'aria-label': 'Sections' }, items.map(([k, label, ic]) => el('button', {
+    class: 'pn-b', 'data-view': k, onclick: () => setView(k),
+  }, el('span', { class: 'pn-ic' }, svg(ICONS[ic] || ICONS.grid), el('i', { class: 'pn-badge' })), el('span', { class: 'pn-l' }, k === 'services' ? (S.cfg.widgets.services.title || label) : label))));
+}
+function setView(v, scroll = true) {
+  const layout = $('.layout');
+  if (!layout) return;
+  v = validView(v);
+  layout.dataset.view = v;
+  $$('.layout .widget').forEach((p) => p.classList.toggle('pv-on', p.id === `w-${v}`));
+  $$('.phone-nav .pn-b').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  sessionStorage.setItem(`view:${slug}`, v);
+  if (scroll && window.matchMedia('(max-width: 720px)').matches) window.scrollTo({ top: 0 });
+}
+// Red badge on a tab when something in it is down
+function updateNavBadges() {
+  const set = (k, n) => { const b = $(`.phone-nav [data-view="${k}"] .pn-badge`); if (b) { b.textContent = n ? String(n) : ''; b.classList.toggle('on', !!n); } };
+  set('home', S.health ? S.health.down.length : 0);
+  set('services', S.svcHealth ? S.svcHealth.down.length : 0);
+  set('docker', S.docker && S.docker.containers ? S.docker.containers.filter((c) => c.state !== 'running' && !S.cfg.widgets.docker.hideStopped).length : 0);
+}
+// Swipe left/right between tabs; pull down from the top to refresh (phones)
+(function touchGestures() {
+  let x0 = 0, y0 = 0, t0 = 0, pulling = false, ind = null;
+  const phone = () => window.matchMedia('(max-width: 720px)').matches;
+  const busy = () => S.editing || document.querySelector('.modal-wrap.open, .drawer-wrap.open, .profile-menu') || document.body.classList.contains('is-dragging');
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || !phone() || busy()) return;
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
+    pulling = window.scrollY <= 0 && !e.target.closest('input, textarea, select, .dk-list, .cal-agenda');
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!pulling || !phone()) return;
+    const dy = e.touches[0].clientY - y0;
+    if (dy < 8 || window.scrollY > 0) { if (ind) ind.style.opacity = 0; return; }
+    if (!ind) { ind = el('div', { class: 'ptr' }, svg(ICONS.refresh || ICONS.undo)); document.body.append(ind); }
+    const d = Math.min(dy, 120);
+    ind.style.opacity = Math.min(1, d / 70);
+    ind.style.transform = `translate(-50%, ${d * 0.6}px) rotate(${d * 3}deg)`;
+    ind.classList.toggle('ready', dy > 80);
+  }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    const t = e.changedTouches[0];
+    const dx = t.clientX - x0, dy = t.clientY - y0;
+    if (ind) {
+      const go = ind.classList.contains('ready');
+      const node = ind; ind = null;
+      if (go) { node.classList.add('spin'); refreshAll().finally(() => node.remove()); } else node.remove();
+      pulling = false;
+      return;
+    }
+    pulling = false;
+    if (!phone() || busy() || Date.now() - t0 > 600) return;
+    if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
+    const tabs = $$('.phone-nav .pn-b').map((b) => b.dataset.view);
+    if (tabs.length < 2) return;
+    const i = tabs.indexOf($('.layout').dataset.view);
+    const next = tabs[Math.max(0, Math.min(tabs.length - 1, i + (dx < 0 ? 1 : -1)))];
+    if (next !== tabs[i]) setView(next);
+  }, { passive: true });
+})();
+async function refreshAll() {
+  S.station = null;
+  await Promise.allSettled([loadWeather(), loadStation(), loadCalendar(), loadStats(), loadDocker(), loadServices(true), loadStatus()]);
+  toast('Updated', 'ok');
 }
 
 // ---- status bar
@@ -1146,6 +1228,7 @@ function applyStatus() {
   }
   S.health = { up, total, down };
   renderBriefing();
+  updateNavBadges();
 }
 
 // ------------------------------------------------------------------ timers / boot animation

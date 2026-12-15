@@ -117,6 +117,8 @@ function look() {
       field('Icon style', select([['phone', 'Phone (rounded squares)'], ['round', 'Round'], ['hex', 'Hexagon'], ['card', 'Cards (Heimdall-style)'], ['minimal', 'Minimal (no background)']], a.tileStyle, change((v) => (a.tileStyle = v)))),
       field(`Icon size: ${a.iconSize}px`, el('input', { type: 'range', min: 40, max: 110, step: 2, value: a.iconSize, oninput: (e) => { a.iconSize = +e.target.value; e.target.previousSibling.textContent = `Icon size: ${a.iconSize}px`; document.documentElement.style.setProperty('--icon', `${a.iconSize}px`); }, onchange: () => save() })),
       el('div', { class: 'grid2' }, toggle('Show names', a.showLabels !== false, change((v) => (a.showLabels = v))), toggle('Open apps in new tab', a.openInNewTab, change((v) => (a.openInNewTab = v))))),
+    section('Phones',
+      field('Layout on phones', select([['tabs', 'Tabs: Home and one tab per widget'], ['scroll', 'One long page']], a.phoneLayout || 'tabs', change((v) => (a.phoneLayout = v))), 'With tabs, swipe left or right to switch. Pull down from the top to refresh.')),
     section('Background pictures',
       el('p', { class: 'muted small' }, 'Pick one or more. With several, they rotate (or a random one shows on each visit).'),
       bgList,
