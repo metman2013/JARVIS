@@ -1,5 +1,5 @@
 import { $, $$, el, svg, api, iconSrc, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, clearOfflineCache } from './common.js';
-import { S, save, render, renderApps, reloadWidgets, iconNode, loginModal, loadServices } from './dash.js';
+import { S, save, render, renderApps, reloadWidgets, iconNode, loginModal, loadServices, loadNotices } from './dash.js';
 
 export const THEME_INFO = {
   jarvis: ['J.A.R.V.I.S.', 'Tron / Iron Man holographic command center', ['#020a12', '#00e5ff', '#ff9f1c']],
@@ -27,6 +27,7 @@ export const SETTINGS_INDEX = [
   ['widgets', 'Server stats', 'server stats cpu memory ram disk temperature load'],
   ['widgets', 'Docker containers', 'docker containers widget running stopped'],
   ['widgets', 'Services', 'services monitor uptime kuma proxmox home assistant port ping tcp http'],
+  ['widgets', 'Notices', 'notices webhook webhooks hook sonarr radarr watchtower grafana alertmanager discord slack ntfy gotify curl quiet hours'],
   ['apps', 'Organize', 'sort a-z alphabetical missing icons store icons locally'],
   ['apps', 'Online status dots', 'status dots red green offline online check host overrides caddy'],
   ['apps', 'Docker containers', 'docker add containers labels all apps'],
@@ -270,6 +271,7 @@ function widgets() {
       toggle('Visible without logging in', w.stats.public, reload((v) => (w.stats.public = v)), 'Off = only shown when you are logged in.'),
       side(w.stats)),
     servicesSection(w, side),
+    noticesSection(w, side),
     section('Docker containers',
       S.info.docker ? null : el('p', { class: 'warn small' }, 'Docker socket is not mounted in the container — see README.'),
       toggle('Show container list', w.docker.enabled, reload((v) => (w.docker.enabled = v))),
@@ -316,6 +318,112 @@ function servicesSection(w, side) {
       el('button', { class: 'btn small', onclick: () => add('kuma') }, svg(ICONS.plus), 'Uptime Kuma'),
       el('button', { class: 'btn small', onclick: () => add('proxmox') }, svg(ICONS.plus), 'Proxmox'),
       el('button', { class: 'btn small', onclick: () => add('ha') }, svg(ICONS.plus), 'Home Assistant')));
+}
+
+// ---- Notices: webhook addresses other apps post to
+const HOOK_SOURCES = {
+  kuma: ['Uptime Kuma', (u) => [
+    'Settings → Notifications → Setup Notification.',
+    'Notification Type: Webhook. Post URL: the address above. Request Body: “Preset – application/json”.',
+    'Turn it on for your monitors (or tick “Default enabled” and “Apply on all existing monitors”).',
+    '“Down” and “Up” pair up: the notice closes itself when the monitor recovers.']],
+  arr: ['Sonarr / Radarr / Lidarr / Prowlarr', (u) => [
+    'Settings → Connect → + → Webhook.',
+    'URL: the address above. Method: POST.',
+    'Pick the events: On Grab, On Import, On Upgrade, On Health Issue, On Health Restored, On Manual Interaction Required…',
+    'Health issues show as warnings and close when restored; downloads show as news (pushed only to devices set to “Everything”).']],
+  ha: ['Home Assistant', (u) => [
+    'Add to configuration.yaml, then restart Home Assistant:',
+    { code: `rest_command:\n  jarvis_notice:\n    url: "${u}"\n    method: POST\n    content_type: "application/json"\n    payload: >-\n      {"title": {{ title | tojson }}, "message": {{ message | default('') | tojson }},\n       "severity": "{{ severity | default('info') }}", "key": "{{ key | default('') }}"}` },
+    'In an automation, call the action rest_command.jarvis_notice with title, message, severity (info, warning or error) and a key such as garage_door.',
+    'Send the same key with severity: ok when it’s fixed, and the notice closes itself.']],
+  proxmox: ['Proxmox VE', (u) => [
+    'Datacenter → Notifications → Add → Webhook.',
+    'Method: POST. URL: the address above. Header: Content-Type = application/json.',
+    { code: '{"title": "{{ escape title }}", "message": "{{ escape message }}", "severity": "{{ severity }}"}' },
+    'Then add or edit a Notification Matcher so it sends to this target (for example, everything at warning and above).']],
+  watchtower: ['Watchtower', (u) => [
+    'Add this to Watchtower’s environment and recreate it:',
+    { code: `WATCHTOWER_NOTIFICATION_URL=generic+${u}?template=json` },
+    'Each update run shows as one notice.']],
+  grafana: ['Grafana / Alertmanager', (u) => [
+    'Grafana: Alerting → Contact points → Add contact point → Integration: Webhook, URL: the address above.',
+    'Alertmanager: a receiver with webhook_configs: - url: the address above, send_resolved: true.',
+    'Firing and resolved alerts pair up; severity labels (critical, warning) are used.']],
+  discord: ['Anything that offers Discord or Slack', (u) => [
+    'Many apps can only send to Discord or Slack. Paste the address above where they ask for the Discord (or Slack) webhook URL: those formats are understood too.']],
+  other: ['Scripts, curl, anything else', (u) => [
+    'Plain text works: the first line is the title.',
+    { code: `curl -d "Backup finished" ${u}\ncurl -H "Title: UPS on battery" -H "Priority: 5" -d "Runtime 20 min" ${u}\ncurl -H "Content-Type: application/json" \\\n  -d '{"title":"Backup failed","message":"disk full","severity":"error","key":"backup"}' ${u}` },
+    'Or open it with ?title=…&message=…&level=warning (a GET works too).',
+    'severity / level: error, warning, info or ok. Notices with the same key (or the same subject, like “Plex is down” and “Plex is back up”) are merged, and an ok one closes the open problem.']],
+};
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); }
+  catch { const ta = el('textarea', { style: { position: 'fixed', opacity: '0' } }, t); document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+  toast('Copied', 'ok');
+}
+function noticesSection(w, side) {
+  if (!w.notices) w.notices = { enabled: false, side: 'right', title: 'Notices', quiet: { enabled: false, from: '22:00', to: '07:00' } };
+  const nt = w.notices;
+  if (!nt.quiet) nt.quiet = { enabled: false, from: '22:00', to: '07:00' };
+  const list = el('div', { class: 'hook-list' }, el('div', { class: 'muted small' }, 'Loading…'));
+  const apply = () => { save(); render(); };
+  const urlRow = (label, u) => el('div', { class: 'hook-url' }, el('span', { class: 'muted small' }, label),
+    el('input', { value: u, readonly: true, onfocus: (e) => e.target.select() }), el('button', { class: 'btn small', onclick: () => copyText(u) }, 'Copy'));
+  const draw = async () => {
+    let hooks;
+    try { hooks = await api('GET', `/api/u/${S.slug}/hooks`); } catch (e) { return list.replaceChildren(el('div', { class: 'err small' }, e.message)); }
+    list.replaceChildren(...(hooks.length ? hooks.map((h) => {
+      const src = HOOK_SOURCES[h.source] || HOOK_SOURCES.other;
+      const main = `${location.origin}/hook/${h.token}`;
+      const lan = S.info.hostIp && !location.host.startsWith(S.info.hostIp) ? `http://${S.info.hostIp}/hook/${h.token}` : '';
+      const steps = src[1](lan || main);
+      return el('div', { class: 'hook' },
+        el('div', { class: 'hook-h' }, svg(ICONS.bolt), el('div', { class: 'grow' }, el('b', {}, h.name), el('div', { class: 'muted small' }, `${src[0]} · ${h.last ? `last notice ${new Date(h.last).toLocaleString()} · ${h.count} so far` : 'nothing received yet'}`))),
+        urlRow(lan ? 'Address' : '', main),
+        lan ? urlRow('From the server', lan) : null,
+        lan ? el('p', { class: 'muted small' }, 'Apps running on the same server usually can’t reach the https name from inside Docker; give them the “From the server” address.') : null,
+        el('details', { class: 'hook-how' }, el('summary', {}, `How to set this up in ${src[0]}`),
+          el('ol', {}, steps.map((x) => el('li', {}, typeof x === 'string' ? x : el('pre', {}, x.code))))),
+        el('div', { class: 'btn-row' },
+          el('button', { class: 'btn small', onclick: async (e) => { e.currentTarget.disabled = true; try { await api('POST', `/api/u/${S.slug}/hooks/${h.id}/test`); toast('Test notice sent: look at the Notices widget', 'ok'); loadNotices(); draw(); } catch (err) { toast(err.message, 'error'); } } }, 'Send a test'),
+          el('button', { class: 'btn small', title: 'Make a new secret address; the old one stops working', onclick: async () => { if (!(await confirmBox(`Make a new address for “${h.name}”? The old one stops working, so update ${src[0]} afterwards.`, 'New address'))) return; await api('PATCH', `/api/u/${S.slug}/hooks/${h.id}`, { newToken: true }); draw(); } }, 'New address'),
+          el('button', { class: 'btn small danger', onclick: async () => { if (!(await confirmBox(`Delete the webhook “${h.name}”? Anything still posting to it is ignored.`, 'Delete'))) return; await api('DELETE', `/api/u/${S.slug}/hooks/${h.id}`); draw(); } }, 'Delete')));
+    }) : [el('div', { class: 'muted small' }, 'No webhooks yet.')]));
+  };
+  draw();
+  let srcSel = 'kuma';
+  const nameIn = el('input', { value: HOOK_SOURCES.kuma[0], placeholder: 'Name' });
+  const add = async (btn) => {
+    btn.disabled = true;
+    try {
+      await api('POST', `/api/u/${S.slug}/hooks`, { name: nameIn.value.trim() || HOOK_SOURCES[srcSel][0], source: srcSel });
+      if (!nt.enabled) { nt.enabled = true; apply(); }
+      toast('Webhook made: copy its address into the app', 'ok');
+      await draw();
+      const last = list.querySelector('.hook:last-child details'); if (last) { last.open = true; last.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+    } catch (e) { toast(e.message, 'error'); }
+    btn.disabled = false;
+  };
+  const q = nt.quiet;
+  return section('Notices',
+    el('p', { class: 'muted small' }, 'Let other apps tell you things: Uptime Kuma, Sonarr and Radarr, Home Assistant, Proxmox, Watchtower, Grafana, anything that can send to Discord, or your own scripts. Each gets a secret address. Notices are sorted by how serious they are, repeats are counted instead of piling up, and a “back up” or “resolved” closes the matching problem. Errors and warnings are pushed to devices with alerts on (Settings → Alerts).'),
+    toggle('Show notices widget', nt.enabled, (v) => { nt.enabled = v; apply(); reloadWidgets(); }),
+    el('div', { class: 'grid2' },
+      field('Title', el('input', { value: nt.title || 'Notices', onchange: (e) => { nt.title = e.target.value; apply(); } })),
+      side(nt)),
+    toggle('Quiet hours: only errors are pushed', !!q.enabled, (v) => { q.enabled = v; save(); }),
+    el('div', { class: 'inline quiet-row' }, el('span', { class: 'muted small' }, 'from'),
+      el('input', { type: 'time', value: q.from, onchange: (e) => { q.from = e.target.value; save(); } }),
+      el('span', { class: 'muted small' }, 'to'),
+      el('input', { type: 'time', value: q.to, onchange: (e) => { q.to = e.target.value; save(); } })),
+    el('h4', { class: 'sub-h' }, 'Webhooks'),
+    list,
+    el('div', { class: 'hook-add' },
+      select(Object.entries(HOOK_SOURCES).map(([k, v]) => [k, v[0]]), srcSel, (v) => { if (nameIn.value === HOOK_SOURCES[srcSel][0] || !nameIn.value.trim()) nameIn.value = HOOK_SOURCES[v][0]; srcSel = v; }),
+      nameIn,
+      el('button', { class: 'btn small primary', onclick: (e) => add(e.currentTarget) }, svg(ICONS.plus), 'Add webhook')));
 }
 
 function editService(orig, onSave) {
@@ -648,6 +756,7 @@ function alerts() {
       toggle('When an app tile goes down', prefs.apps, (v) => { prefs.apps = v; update(); }),
       toggle('When something in the Services widget goes down', prefs.services, (v) => { prefs.services = v; update(); }),
       toggle('When it’s back up', prefs.recovered, (v) => { prefs.recovered = v; update(); }),
+      field('Webhook notices (Settings → Widgets → Notices)', select([['important', 'Errors and warnings'], ['errors', 'Errors only'], ['all', 'Everything, including news like downloads'], ['off', 'None']], prefs.notices || 'important', (v) => { prefs.notices = v; update(); })),
       el('div', { class: 'btn-row' },
         el('button', { class: 'btn small', onclick: async () => { try { await api('POST', `/api/u/${S.slug}/push/test`, { endpoint: sub.endpoint }); toast('Test alert sent', 'ok'); } catch (e) { toast(e.message, 'error'); } } }, 'Send a test alert'),
         el('button', { class: 'btn small danger', onclick: async () => { await api('POST', `/api/u/${S.slug}/push/unsubscribe`, { endpoint: sub.endpoint }); toast('Alerts turned off for this device', 'ok'); drawDevice(); drawOthers(); } }, 'Turn off')));
@@ -656,13 +765,13 @@ function alerts() {
     let list = [];
     try { list = await api('GET', `/api/u/${S.slug}/push/devices`); } catch { return othersBox.replaceChildren(); }
     othersBox.replaceChildren(...(list.length ? list.map((d) => el('div', { class: 'sv-edit' },
-      svg(ICONS.bell), el('div', { class: 'grow' }, el('b', {}, d.label), el('div', { class: 'muted small' }, `since ${new Date(d.created).toLocaleDateString()} · ${[d.prefs.apps && 'apps', d.prefs.services && 'services', d.prefs.recovered && 'recoveries'].filter(Boolean).join(', ') || 'nothing'}`)),
+      svg(ICONS.bell), el('div', { class: 'grow' }, el('b', {}, d.label), el('div', { class: 'muted small' }, `since ${new Date(d.created).toLocaleDateString()} · ${[d.prefs.apps && 'apps', d.prefs.services && 'services', d.prefs.recovered && 'recoveries', (d.prefs.notices || 'important') !== 'off' && `notices (${{ important: 'errors + warnings', errors: 'errors', all: 'all' }[d.prefs.notices || 'important']})`].filter(Boolean).join(', ') || 'nothing'}`)),
       el('button', { class: 'icon-btn tiny', title: 'Stop alerts to this device', onclick: async () => { await api('DELETE', `/api/u/${S.slug}/push/devices/${d.id}`); drawOthers(); drawDevice(); } }, svg(ICONS.x))))
       : [el('div', { class: 'muted small' }, 'No devices yet.')]));
   };
   drawDevice(); drawOthers();
   box.append(
-    section('Alerts on this device', el('p', { class: 'muted small' }, 'Get a notification when an app or service goes down (after it fails two checks in a row, about 2 minutes) and when it’s back. Alerts reach your phone anywhere, even away from home: they’re delivered through your browser’s push service, and only the name and a short reason are sent.'), deviceBox),
+    section('Alerts on this device', el('p', { class: 'muted small' }, 'Get a notification when an app or service goes down (after it fails two checks in a row, about 2 minutes) and when it’s back, and for webhook notices from your other apps. Alerts reach your phone anywhere, even away from home: they’re delivered through your browser’s push service, and only the name and a short reason are sent.'), deviceBox),
     section('Devices getting alerts for this page', othersBox));
   return box;
 }

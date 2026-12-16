@@ -1,7 +1,7 @@
 // JARVIS dashboard service worker: makes the page installable, shows the last-seen view when
 // the server can't be reached (e.g. Tailscale off), and shows push notifications.
 // Everything is network-first: when the server answers you always get live data.
-const CACHE = 'jarvis-v1';
+const CACHE = 'jarvis-v2';
 const TIMEOUT = 5000;
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -16,7 +16,7 @@ self.addEventListener('activate', (e) => {
 const CACHEABLE = (url) => {
   if (url.origin === self.location.origin) {
     const p = url.pathname;
-    if (/^\/api\/(login|logout|users|icons|heimdall|docker\/containers|geocode)/.test(p) || /\/(export|password|upload|uploads|services\/test)$/.test(p)) return false;
+    if (/^\/(hook|hooks)\//.test(p) || /^\/api\/(login|logout|users|icons|heimdall|docker\/containers|geocode)/.test(p) || /\/(export|password|upload|uploads|services\/test)$/.test(p) || /\/hooks(\/|$)/.test(p)) return false;
     return true;
   }
   // Fonts and icon CDN

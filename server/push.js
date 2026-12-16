@@ -41,7 +41,7 @@ function persist() {
   fs.writeFileSync(tmp, JSON.stringify(subs, null, 1), { mode: 0o600 });
   fs.renameSync(tmp, SUBS_FILE);
 }
-const DEFAULT_PREFS = { apps: true, services: true, recovered: true };
+const DEFAULT_PREFS = { apps: true, services: true, recovered: true, notices: 'important' };
 function subscribe(slug, sub, label, prefs) {
   if (!sub || typeof sub.endpoint !== 'string' || !/^https:\/\//.test(sub.endpoint) || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) throw new Error('invalid subscription');
   load();

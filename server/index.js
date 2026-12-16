@@ -15,6 +15,7 @@ const heimdall = require('./heimdall');
 const { request, cached, isOverridden } = require('./net');
 const monitors = require('./monitors');
 const push = require('./push');
+const notices = require('./notices');
 const pkg = require('../package.json');
 
 const PORT = +process.env.PORT || 80;
@@ -127,13 +128,14 @@ app.post('/api/users', requireAdmin, (req, res) => {
 // admin login / trusted network) — this matters when ADMIN_PASSWORD is unset and everyone counts as admin.
 const requireOwnerIfLocked = (req, res, next) => (!req.user.passwordHash || auth.canEdit(req, req.user)
   ? next() : res.status(401).json({ error: `“${req.user.name || req.user.slug}” has its own password: log in to that page first` }));
-app.delete('/api/users/:slug', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => { push.dropPage(req.user.slug); res.json({ ok: store.deleteUser(req.user.slug) }); });
+app.delete('/api/users/:slug', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => { push.dropPage(req.user.slug); notices.dropPage(req.user.slug); res.json({ ok: store.deleteUser(req.user.slug) }); });
 // Change a page's address. Anyone who can edit the page may (its owner, or the admin).
 app.post('/api/users/:slug/rename', loadUser, requireEdit, (req, res) => {
   const oldSlug = req.user.slug;
   const nu = store.renameUser(oldSlug, String(req.body.slug || '').toLowerCase().trim());
   if (!nu) return res.status(400).json({ error: 'That address is invalid or already taken (use lowercase letters, numbers or dashes)' });
   push.renamePage(oldSlug, nu.slug);
+  notices.renamePage(oldSlug, nu.slug);
   // Keep whoever was logged in to the page logged in at its new address
   const s = auth.getSession(req);
   if (s.users.includes(oldSlug)) auth.setSession(req, res, { ...s, users: s.users.map((x) => (x === oldSlug ? nu.slug : x)) });
@@ -420,6 +422,85 @@ app.delete('/api/u/:slug/push/devices/:id', loadUser, requireEdit, (req, res) =>
   res.json({ ok: !!s && push.unsubscribe(req.user.slug, s.endpoint) });
 });
 
+// ---------- webhook notices
+// Other apps post to /hook/<secret>; anything is accepted: JSON in many dialects, form posts, plain text,
+// or a GET with ?title=&message=. The secret in the address is the only key, so treat it like a password.
+const hookRate = new Map(); // token → { n, t }
+const hookBody = [express.urlencoded({ extended: false, limit: '256kb' }), express.text({ type: (req) => !req.is('application/json') && !req.is('application/x-www-form-urlencoded'), limit: '256kb' })];
+app.all('/hook/:token', ...hookBody, (req, res) => {
+  const hook = notices.byToken(req.params.token);
+  if (!hook) return res.status(404).json({ error: 'Unknown webhook' });
+  const user = store.getUser(hook.slug);
+  if (!user) return res.status(404).json({ error: 'Unknown webhook' });
+  const r = hookRate.get(hook.token) || { n: 0, t: Date.now() };
+  if (Date.now() - r.t > 60e3) { r.n = 0; r.t = Date.now(); }
+  if (++r.n > 120) return res.status(429).json({ error: 'Too many notices, slow down' });
+  hookRate.set(hook.token, r);
+  if (req.method !== 'POST' && req.method !== 'PUT' && req.method !== 'GET') return res.status(405).end();
+  const q = Object.fromEntries(Object.entries(req.query || {}).map(([k, v]) => [k, String(v)]));
+  const body = req.method === 'GET' ? '' : req.body;
+  if (req.method === 'GET' && !q.title && !q.message) return res.json({ ok: true, hook: hook.name, hint: 'POST a notice here, or GET with ?title=…&message=…' });
+  const out = takeNotices(user, hook, notices.parse(body, req.headers, q));
+  notices.touchHook(hook);
+  res.json({ ok: true, notices: out });
+});
+function takeNotices(user, hook, events) {
+  const quiet = notices.inQuiet(user.widgets.notices && user.widgets.notices.quiet);
+  return events.map((ev) => {
+    const { notice, push: why } = notices.record(user.slug, hook, ev);
+    if (why && !ev.test) queueNoticePush(user, notice, why, quiet);
+    return { id: notice.id, title: notice.title, level: notice.level, count: notice.count, resolved: !!notice.resolved, alert: !!why && !ev.test };
+  });
+}
+// Notices that arrive together (a backup run, a burst of alerts) go out as one notification per device.
+const noticeQueue = new Map(); // slug → { items: [], timer }
+function queueNoticePush(user, notice, why, quiet) {
+  const q = noticeQueue.get(user.slug) || { items: [] };
+  q.items = q.items.filter((x) => x.notice.id !== notice.id);
+  q.items.push({ notice, why, quiet });
+  clearTimeout(q.timer);
+  q.timer = setTimeout(() => { noticeQueue.delete(user.slug); flushNotices(user.slug, q.items).catch((e) => console.warn(`[jarvis] notice push failed: ${e.message}`)); }, 4000);
+  noticeQueue.set(user.slug, q);
+}
+async function flushNotices(slug, items) {
+  const u = store.getUser(slug);
+  if (!u) return;
+  const icon = `/app-icons/${['jarvis', 'floral', 'midnight', 'daylight'].includes(u.theme) ? u.theme : 'midnight'}-192.png`;
+  const sent = new Set();
+  for (const sub of push.forPage(slug)) {
+    const mine = items.filter((x) => notices.wants(sub.prefs, x.notice, x.why, x.quiet));
+    if (!mine.length) continue;
+    try { await push.send(sub, notices.pushMessage(slug, icon, mine)); mine.forEach((x) => sent.add(x.notice.id)); } catch {}
+  }
+  for (const id of sent) notices.markPushed(slug, id);
+}
+
+app.get('/api/u/:slug/notices', loadUser, requireView, (req, res) => res.json({ notices: notices.visible(req.user.slug), canEdit: auth.canEdit(req, req.user) }));
+app.delete('/api/u/:slug/notices/:id', loadUser, requireEdit, (req, res) => res.json({ ok: notices.dismiss(req.user.slug, req.params.id) }));
+app.post('/api/u/:slug/notices/:id/resolve', loadUser, requireEdit, (req, res) => res.json({ ok: notices.resolve(req.user.slug, req.params.id) }));
+app.post('/api/u/:slug/notices-clear', loadUser, requireEdit, (req, res) => { notices.clear(req.user.slug, req.body && req.body.which === 'all' ? 'all' : 'done'); res.json({ ok: true }); });
+// Webhook addresses: only people who can edit the page see them
+app.get('/api/u/:slug/hooks', loadUser, requireEdit, (req, res) => res.json(notices.hooksFor(req.user.slug)));
+app.post('/api/u/:slug/hooks', loadUser, requireEdit, (req, res) => {
+  const h = notices.createHook(req.user.slug, String((req.body || {}).name || ''), String((req.body || {}).source || ''));
+  // The first webhook turns the Notices widget on
+  const u = req.user;
+  if (!u.widgets.notices || !u.widgets.notices.enabled) { u.widgets.notices = { ...(u.widgets.notices || {}), enabled: true }; store.saveUser(store.withDefaults(u)); }
+  res.json(h);
+});
+app.patch('/api/u/:slug/hooks/:id', loadUser, requireEdit, (req, res) => {
+  const h = notices.updateHook(req.user.slug, req.params.id, req.body || {});
+  h ? res.json(h) : res.status(404).json({ error: 'Not found' });
+});
+app.delete('/api/u/:slug/hooks/:id', loadUser, requireEdit, (req, res) => res.json({ ok: notices.deleteHook(req.user.slug, req.params.id) }));
+// Try a hook from Settings: either a sample for its source, or what was typed
+app.post('/api/u/:slug/hooks/:id/test', loadUser, requireEdit, (req, res) => {
+  const hook = notices.hooksFor(req.user.slug).find((h) => h.id === req.params.id);
+  if (!hook) return res.status(404).json({ error: 'Not found' });
+  const ev = notices.parse({ title: `Test from ${hook.name}`, message: 'If your devices have alerts on, they get this too.', severity: 'warning', key: `test-${Date.now()}` }, {}, {});
+  res.json({ ok: true, notices: takeNotices(req.user, hook, ev) });
+});
+
 // ---------- icons
 app.get('/api/icons/guess', requireAnyEditor, wrap(async (req, res) => res.json({ icon: await icons.guessIcon(req.query.name, req.query.url) })));
 app.post('/api/icons/cache', requireAnyEditor, wrap(async (req, res) => {
@@ -575,6 +656,14 @@ app.get('/', (req, res, next) => {
 app.get('/:slug', (req, res, next) => (store.getUser(req.params.slug) ? next() : res.status(404).sendFile(path.join(PUBLIC, 'index.html'))), dashPage);
 app.get('/:slug/', (req, res) => res.redirect(301, '/' + req.params.slug));
 app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
+
+// Bad request bodies (broken JSON, too large): a short answer, never a stack trace
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status || err.statusCode || 500;
+  if (status >= 500) console.warn(`[jarvis] ${req.method} ${req.path}: ${err.message}`);
+  res.status(status).json({ error: status === 400 && err.type === 'entity.parse.failed' ? 'The body is not valid JSON' : status === 413 ? 'Too large' : status >= 500 ? 'Server error' : err.message });
+});
 
 app.listen(PORT, () => {
   console.log(`[jarvis] build ${BUILD.number} (${BUILD.sha}) listening on :${PORT}`);

@@ -14,7 +14,7 @@ const DIRS = {
 };
 for (const d of Object.values(DIRS)) fs.mkdirSync(d, { recursive: true });
 
-const RESERVED = new Set(['api', 'static', 'uploads', 'icons', 'themes', 'health', 'favicon.ico', 'robots.txt', 'admin', 'login']);
+const RESERVED = new Set(['api', 'static', 'uploads', 'icons', 'themes', 'health', 'favicon.ico', 'robots.txt', 'admin', 'login', 'hook', 'hooks', 'sw.js', 'app-icons']);
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 function validSlug(slug) {
@@ -57,6 +57,7 @@ function defaultConfig(slug, name, theme) {
       calendar: { enabled: true, side: 'right', days: 14, feeds: [] },
       docker: { enabled: jarvis, side: 'right', public: false, hideStopped: false },
       services: { enabled: false, side: 'left', title: 'Services', items: [] },
+      notices: { enabled: false, side: 'right', title: 'Notices', quiet: { enabled: false, from: '22:00', to: '07:00' } },
     },
     items: [],
   };

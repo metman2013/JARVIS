@@ -38,7 +38,8 @@ async function boot() {
   const q = new URLSearchParams(location.search);
   if (q.has('edit') && S.me.canEdit && !S.editing) toggleEdit();
   if (q.has('settings') && S.me.canEdit) openSettings();
-  if (q.has('edit') || q.has('settings') || q.has('app')) history.replaceState(null, '', location.pathname);
+  if (q.has('notice')) showNotice(q.get('notice'));
+  if (q.has('edit') || q.has('settings') || q.has('app') || q.has('notice')) history.replaceState(null, '', location.pathname);
 }
 registerApp();
 // Offline banner: shown while answers come from the saved copy
@@ -165,6 +166,7 @@ export function render() {
   if (w.calendar.enabled) place('calendar', panel('calendar', 'Calendar', calendarBody()));
   if (w.docker.enabled && (w.docker.public || S.me.canEdit)) place('docker', panel('docker', 'Containers', dockerBody()));
   if (w.services && w.services.enabled) place('services', panel('services', w.services.title || 'Services', el('div', { class: 'sv-body' }, loadingNode())));
+  if (w.notices && w.notices.enabled) place('notices', panel('notices', w.notices.title || 'Notices', el('div', { class: 'nt-body' }, loadingNode())));
 
   const tabs = a.phoneLayout !== 'scroll';
   document.body.classList.toggle('phone-tabs', tabs && (left.length + right.length) > 0);
@@ -177,7 +179,7 @@ export function render() {
   $('#app').replaceChildren(topbar(), layout, statusbar(), tabs ? phoneNav(shown) : null);
   setView(validView(sessionStorage.getItem(`view:${slug}`)), false);
   renderApps();
-  renderWeather(); renderStats(); renderCalendar(); renderDocker(); applyStatus(); tickClock();
+  renderWeather(); renderStats(); renderCalendar(); renderDocker(); renderNotices(); applyStatus(); tickClock();
 }
 
 function topbar() {
@@ -397,9 +399,9 @@ function tickClock() {
 // ------------------------------------------------------------------ daily briefing
 // A short "day ahead" summary under the greeting, written in the theme's voice.
 const VOICES = {
-  jarvis: { events: ['engagement', 'engagements'], clear: 'Your schedule is clear for the rest of the day', allOk: (n) => `All ${n} systems are online.`, someDown: (l) => `Be advised: ${l} ${l.includes(',') ? 'are' : 'is'} not responding.`, tomorrow: 'Tomorrow begins with' },
-  floral: { events: ['plan', 'plans'], clear: 'Nothing else on the calendar today — enjoy it', allOk: () => 'Everything is running smoothly.', someDown: (l) => `Heads up: ${l} ${l.includes(',') ? 'seem' : 'seems'} to be offline.`, tomorrow: 'Tomorrow starts with' },
-  default: { events: ['event', 'events'], clear: 'Nothing else on the calendar today', allOk: (n) => `All ${n} services online.`, someDown: (l) => `Offline: ${l}.`, tomorrow: 'Tomorrow:' },
+  jarvis: { events: ['engagement', 'engagements'], clear: 'Your schedule is clear for the rest of the day', allOk: (n) => `All ${n} systems are online.`, someDown: (l) => `Be advised: ${l} ${l.includes(',') ? 'are' : 'is'} not responding.`, tomorrow: 'Tomorrow begins with', notices: (n, l) => `${n === 1 ? 'One report requires' : `${n} reports require`} your attention: ${l}.` },
+  floral: { events: ['plan', 'plans'], clear: 'Nothing else on the calendar today — enjoy it', allOk: () => 'Everything is running smoothly.', someDown: (l) => `Heads up: ${l} ${l.includes(',') ? 'seem' : 'seems'} to be offline.`, tomorrow: 'Tomorrow starts with', notices: (n, l) => `${n === 1 ? 'One thing' : `${n} things`} to look at: ${l}.` },
+  default: { events: ['event', 'events'], clear: 'Nothing else on the calendar today', allOk: (n) => `All ${n} services online.`, someDown: (l) => `Offline: ${l}.`, tomorrow: 'Tomorrow:', notices: (n, l) => `${n} open ${n === 1 ? 'notice' : 'notices'}: ${l}.` },
 };
 function renderBriefing() {
   const box = $('#briefing');
@@ -462,6 +464,10 @@ function renderBriefing() {
   const h = th || sh ? { total: ((th && th.total) || 0) + ((sh && sh.total) || 0), down: [...((th && th.down) || []), ...((sh && sh.down) || [])] } : null;
   if (h && h.total) sentences.push(h.down.length ? v.someDown(h.down.slice(0, 3).join(', ') + (h.down.length > 3 ? ` and ${h.down.length - 3} more` : '')) : v.allOk(h.total));
 
+  // Webhook notices still open
+  const open = openNotices();
+  if (open.length) sentences.push(v.notices(open.length, open.slice(0, 2).map((n) => n.title).join('; ') + (open.length > 2 ? ` and ${open.length - 2} more` : '')));
+
   const text = sentences.join(' ');
   if (box.textContent === text) return;
   box.textContent = text;
@@ -470,7 +476,7 @@ function renderBriefing() {
 }
 
 // ------------------------------------------------------------------ panels
-const WIDGET_SECTION = { weather: 'Weather', calendar: 'Calendar', stats: 'Server stats', docker: 'Docker containers', services: 'Services' };
+const WIDGET_SECTION = { weather: 'Weather', calendar: 'Calendar', stats: 'Server stats', docker: 'Docker containers', services: 'Services', notices: 'Notices' };
 function panel(key, title, body) {
   return el('section', { class: `panel widget widget-${key}`, id: `w-${key}` },
     el('header', { class: 'panel-h' }, el('span', { class: 'panel-t' }, title), el('span', { class: 'panel-x' }),
@@ -763,10 +769,59 @@ function renderServices() {
     ])));
 }
 
+// ---- webhook notices
+const openNotices = () => (S.notices || []).filter((n) => !n.resolved && (n.level === 'error' || n.level === 'warning'));
+export async function loadNotices() {
+  if (!S.cfg.widgets.notices || !S.cfg.widgets.notices.enabled) return;
+  try { S.notices = (await api('GET', `/api/u/${slug}/notices`)).notices; } catch { return; }
+  renderNotices(); renderBriefing(); updateNavBadges();
+}
+const sinceText = (iso) => ago(Date.parse(iso));
+function renderNotices() {
+  const box = $('#w-notices .nt-body');
+  if (!box) return;
+  if (!S.notices) { box.replaceChildren(loadingNode()); loadNotices(); return; }
+  const open = openNotices();
+  $('#w-notices .panel-x').textContent = open.length ? `${open.length} open` : '';
+  if (!S.notices.length) {
+    return box.replaceChildren(el('div', { class: 'muted small pad' }, S.me.canEdit ? 'All quiet. Other apps can post here: Settings → Widgets → Notices gives you a webhook address.' : 'All quiet.'));
+  }
+  const act = async (fn, msg) => { try { await fn(); await loadNotices(); if (msg) toast(msg, 'ok'); } catch (e) { toast(e.message, 'error'); } };
+  const row = (n) => {
+    const r = el('div', { class: `nt${n.resolved ? ' done' : ''}`, 'data-level': n.level, id: `nt-${n.id}`, tabindex: '0' },
+      el('i', { class: 'dk-dot' }),
+      el('div', { class: 'nt-main' },
+        el('div', { class: 'nt-t' }, el('span', {}, n.resolved && n.resolvedText ? n.resolvedText : n.title), n.count > 1 ? el('span', { class: 'nt-c', title: `${n.count} times since ${new Date(n.first).toLocaleString()}` }, `×${n.count}`) : null),
+        n.body ? el('div', { class: 'nt-b' }, n.resolved && n.resolvedBody ? n.resolvedBody : n.body) : null,
+        el('div', { class: 'nt-m' }, [n.source, n.resolved ? `${n.handled ? 'handled' : 'resolved'} ${sinceText(n.resolved)}` : sinceText(n.last)].filter(Boolean).join(' · '),
+          n.url ? el('a', { href: safeUrl(n.url), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, ' · Open') : null)),
+      S.me.canEdit ? el('div', { class: 'nt-a' },
+        !n.resolved && n.level !== 'info' && n.level !== 'ok' ? el('button', { class: 'icon-btn tiny', title: 'Mark as handled', onclick: (e) => { e.stopPropagation(); act(() => api('POST', `/api/u/${slug}/notices/${n.id}/resolve`)); } }, svg(ICONS.check)) : null,
+        el('button', { class: 'icon-btn tiny', title: 'Dismiss', onclick: (e) => { e.stopPropagation(); act(() => api('DELETE', `/api/u/${slug}/notices/${n.id}`)); } }, svg(ICONS.x))) : null);
+    r.addEventListener('click', () => r.classList.toggle('open'));
+    return r;
+  };
+  const done = S.notices.filter((n) => n.resolved || n.level === 'info' || n.level === 'ok');
+  box.replaceChildren(el('div', { class: 'nt-list' }, S.notices.map(row)),
+    S.me.canEdit && done.length > 1 ? el('button', { class: 'btn small nt-clear', onclick: () => act(() => api('POST', `/api/u/${slug}/notices-clear`, { which: 'done' }), 'Cleared') }, `Clear ${done.length} handled`) : null);
+}
+// Opened from a notification: show the Notices tab and point at the notice
+function showNotice(id) {
+  setTimeout(async () => {
+    await loadNotices();
+    if ($('#w-notices')) setView('notices');
+    const r = id && id !== '1' ? $(`#nt-${CSS.escape(id)}`) : null;
+    const target = r || $('#w-notices');
+    if (!target) return;
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (r) r.classList.add('open', 'flash');
+  }, 400);
+}
+
 // ---- phone tab bar: Home (clock, briefing, apps) + one tab per widget
 const VIEWS = [
   ['weather', 'Weather', 'cloud'], ['calendar', 'Calendar', 'calendar'], ['services', 'Services', 'pulse'],
-  ['stats', 'System', 'cpu'], ['docker', 'Docker', 'box'],
+  ['notices', 'Notices', 'bell'], ['stats', 'System', 'cpu'], ['docker', 'Docker', 'box'],
 ];
 const validView = (v) => (v && v !== 'home' && $(`#w-${v}`) ? v : 'home');
 function phoneNav(shown) {
@@ -791,6 +846,7 @@ function updateNavBadges() {
   const set = (k, n) => { const b = $(`.phone-nav [data-view="${k}"] .pn-badge`); if (b) { b.textContent = n ? String(n) : ''; b.classList.toggle('on', !!n); } };
   set('home', S.health ? S.health.down.length : 0);
   set('services', S.svcHealth ? S.svcHealth.down.length : 0);
+  set('notices', openNotices().length);
   set('docker', S.docker && S.docker.containers ? S.docker.containers.filter((c) => c.state !== 'running' && !S.cfg.widgets.docker.hideStopped).length : 0);
 }
 // Swipe left/right between tabs; pull down from the top to refresh (phones)
@@ -835,7 +891,7 @@ function updateNavBadges() {
 })();
 async function refreshAll() {
   S.station = null;
-  await Promise.allSettled([loadWeather(), loadStation(), loadCalendar(), loadStats(), loadDocker(), loadServices(true), loadStatus(true)]);
+  await Promise.allSettled([loadWeather(), loadStation(), loadCalendar(), loadStats(), loadDocker(), loadServices(true), loadStatus(true), loadNotices()]);
   toast('Updated', 'ok');
 }
 
@@ -1489,9 +1545,10 @@ function startTimers() {
   every(15e3, loadDocker);
   every(60e3, () => loadServices());
   every(60e3, loadStatus);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadStatus(); loadStats(); loadServices(); } });
+  every(30e3, loadNotices);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadStatus(); loadStats(); loadServices(); loadNotices(); } });
 }
-export function reloadWidgets() { S.station = null; loadStation(); loadWeather(); loadCalendar(); loadStats(); loadDocker(); loadStatus(); loadServices(); }
+export function reloadWidgets() { S.station = null; loadStation(); loadWeather(); loadCalendar(); loadStats(); loadDocker(); loadStatus(); loadServices(); loadNotices(); }
 
 function bootSequence() {
   if (S.cfg.theme !== 'jarvis' || sessionStorage.getItem('booted-' + slug)) return;
