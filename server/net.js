@@ -19,7 +19,7 @@ function lookup(hostname, opts, cb) {
   return opts && opts.all ? cb(null, [{ address: o.ip, family }]) : cb(null, o.ip, family);
 }
 
-function request(url, { method = 'GET', timeout = 8000, maxBytes = 5e6, insecure = true, headers = {}, redirects = 4 } = {}) {
+function request(url, { method = 'GET', timeout = 8000, maxBytes = 5e6, insecure = true, headers = {}, redirects = 4, body = null } = {}) {
   return new Promise((resolve, reject) => {
     let u;
     try { u = new URL(url.replace(/^webcal:/i, 'https:')); } catch { return reject(new Error('bad url')); }
@@ -35,7 +35,7 @@ function request(url, { method = 'GET', timeout = 8000, maxBytes = 5e6, insecure
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
         res.resume();
         const next = new URL(res.headers.location, u).toString();
-        return resolve(request(next, { method, timeout, maxBytes, insecure, headers, redirects: redirects - 1 }));
+        return resolve(request(next, { method, timeout, maxBytes, insecure, headers, redirects: redirects - 1, body }));
       }
       if (method === 'HEAD') { res.resume(); return resolve({ status: res.statusCode, headers: res.headers, body: Buffer.alloc(0), ms: Date.now() - started, url: u.toString() }); }
       const chunks = []; let size = 0;
@@ -53,7 +53,7 @@ function request(url, { method = 'GET', timeout = 8000, maxBytes = 5e6, insecure
       if (why) e.message = `${why} (${e.code})`;
       reject(e);
     });
-    req.end();
+    req.end(body == null ? undefined : body);
   });
 }
 

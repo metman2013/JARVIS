@@ -16,7 +16,7 @@ self.addEventListener('activate', (e) => {
 const CACHEABLE = (url) => {
   if (url.origin === self.location.origin) {
     const p = url.pathname;
-    if (/^\/(hook|hooks)\//.test(p) || /^\/api\/(login|logout|users|icons|heimdall|docker\/containers|geocode)/.test(p) || /\/(export|password|upload|uploads|services\/test)$/.test(p) || /\/hooks(\/|$)/.test(p)) return false;
+    if (/^\/(hook|hooks)\//.test(p) || /^\/api\/(login|logout|users|icons|heimdall|docker\/containers|geocode)/.test(p) || /\/(export|password|upload|uploads|services\/test)$/.test(p) || /\/hooks(-out)?(\/|$)/.test(p)) return false;
     return true;
   }
   // Fonts and icon CDN

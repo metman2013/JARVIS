@@ -585,3 +585,4 @@ input.busy { background-image: linear-gradient(90deg, transparent, color-mix(in 
 .quiet-row { gap: 8px; align-items: center; margin: -2px 0 4px; }
 .quiet-row input { width: auto; }
 @media (max-width: 560px) { .hook-add { grid-template-columns: 1fr 1fr; } .hook-add .btn { grid-column: 1 / -1; } .hook-url { grid-template-columns: minmax(0, 1fr) auto; } .hook-url > span { grid-column: 1 / -1; } }
+.sv-edit > svg { width: 18px; height: 18px; flex: none; color: var(--accent); }

@@ -33,6 +33,7 @@ export const SETTINGS_INDEX = [
   ['apps', 'Docker containers', 'docker add containers labels all apps'],
   ['alerts', 'Alerts on this device', 'alerts notifications notify push phone down offline'],
   ['alerts', 'Devices getting alerts for this page', 'devices phones alerts remove'],
+  ['alerts', 'Send to other apps', 'outgoing webhook webhooks send discord slack ntfy gotify telegram home assistant forward'],
   ['import', 'Import from Heimdall', 'heimdall import migrate'],
   ['import', 'Backup & restore', 'backup export restore json download'],
   ['account', 'Trusted network', 'trusted network home tailscale lan skip password', 'Who can edit this page'],
@@ -772,8 +773,88 @@ function alerts() {
   drawDevice(); drawOthers();
   box.append(
     section('Alerts on this device', el('p', { class: 'muted small' }, 'Get a notification when an app or service goes down (after it fails two checks in a row, about 2 minutes) and when it’s back, and for webhook notices from your other apps. Alerts reach your phone anywhere, even away from home: they’re delivered through your browser’s push service, and only the name and a short reason are sent.'), deviceBox),
-    section('Devices getting alerts for this page', othersBox));
+    section('Devices getting alerts for this page', othersBox),
+    outgoingSection());
   return box;
+}
+
+// ---- Outgoing webhooks: send the same alerts to Discord, Slack, ntfy, Gotify, Telegram, Home Assistant…
+const OUT_TYPES = {
+  discord: ['Discord', 'Webhook URL', 'https://discord.com/api/webhooks/…', 'In Discord: Server Settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.'],
+  slack: ['Slack', 'Webhook URL', 'https://hooks.slack.com/services/…', 'In Slack: create an app with Incoming Webhooks turned on, add one for a channel and copy its URL.'],
+  ntfy: ['ntfy', 'Topic URL', 'https://ntfy.sh/my-secret-topic', 'The full address of the topic, on ntfy.sh or your own server. Pick a hard-to-guess topic name on ntfy.sh. Errors arrive as urgent, warnings as high priority.', 'Access token (optional)'],
+  gotify: ['Gotify', 'Server URL', 'http://192.168.1.12:8080', 'In Gotify: Apps → Create Application, copy its token.', 'Application token'],
+  telegram: ['Telegram', '', '', 'Make a bot with @BotFather and copy its token. Send your bot a message, then open api.telegram.org/bot<token>/getUpdates to find your chat ID (for a group, add the bot and use the negative ID).', 'Bot token'],
+  ha: ['Home Assistant', 'Webhook URL', 'http://192.168.1.10:8123/api/webhook/jarvis_alert', 'Make an automation with a Webhook trigger (ID e.g. jarvis_alert) and use the address shown. The data has title, message, level (error, warning, info, ok), source, url and items, e.g. {{ trigger.json.title }}.'],
+  json: ['Other (JSON webhook)', 'URL', 'https://example.com/hooks/alerts', 'Gets a POST with JSON: title, message, level, source, page, url, kind, time and items. Or write your own body below.', 'Authorization (optional)'],
+};
+const NOTICE_LEVELS = [['important', 'Errors and warnings'], ['errors', 'Errors only'], ['all', 'Everything, including news'], ['off', 'None']];
+function outSummary(d) {
+  const p = d.prefs || {};
+  const bits = [p.apps && 'apps', p.services && 'services', p.recovered && 'recoveries', p.notices !== 'off' && `notices: ${(NOTICE_LEVELS.find((x) => x[0] === p.notices) || NOTICE_LEVELS[0])[1].toLowerCase()}`].filter(Boolean);
+  return bits.length ? bits.join(', ') : 'nothing';
+}
+function outgoingSection() {
+  const listBox = el('div', { class: 'sv-edit-list' }, el('div', { class: 'muted small' }, 'Loading…'));
+  const draw = async () => {
+    let list;
+    try { list = await api('GET', `/api/u/${S.slug}/hooks-out`); } catch (e) { return listBox.replaceChildren(el('div', { class: 'err small' }, e.message)); }
+    listBox.replaceChildren(...(list.length ? list.map((d) => el('div', { class: `sv-edit${d.enabled ? '' : ' off'}` },
+      el('span', { class: 'sv-type' }, OUT_TYPES[d.type][0]),
+      el('div', { class: 'grow' }, el('b', {}, d.name),
+        el('div', { class: 'muted small' }, outSummary(d)),
+        d.last ? el('div', { class: `small ${d.last.ok ? 'ok' : 'err'}` }, `${d.last.ok ? 'Last sent' : 'Last try failed'} ${new Date(d.last.at).toLocaleString()}${d.last.ok ? '' : `: ${d.last.error || ''}`}`) : null),
+      el('button', { class: 'btn small', onclick: () => editOutgoing(d, draw) }, 'Edit'),
+      el('button', { class: 'icon-btn tiny', title: 'Delete', onclick: async () => { if (!(await confirmBox(`Stop sending alerts to “${d.name}”?`, 'Delete'))) return; await api('DELETE', `/api/u/${S.slug}/hooks-out/${d.id}`); draw(); } }, svg(ICONS.x))))
+      : [el('div', { class: 'muted small' }, 'Nothing yet.')]));
+  };
+  draw();
+  return section('Send to other apps',
+    el('p', { class: 'muted small' }, 'Send the same alerts to Discord, Slack, ntfy, Gotify, Telegram, Home Assistant or any webhook: apps and services going down and coming back, and webhook notices (Settings → Widgets → Notices). Each destination picks what it gets. They’re sent from the dashboard’s server, so it works whether or not a browser is open.'),
+    listBox,
+    el('div', { class: 'btn-row' }, ...Object.entries(OUT_TYPES).map(([k, v]) => el('button', { class: 'btn small', onclick: () => editOutgoing({ type: k, prefs: { apps: true, services: true, recovered: true, notices: 'important' }, quiet: true, enabled: true }, draw) }, svg(ICONS.plus), v[0]))));
+}
+function editOutgoing(orig, onDone) {
+  const d = JSON.parse(JSON.stringify(orig));
+  d.prefs = { apps: true, services: true, recovered: true, notices: 'important', ...(d.prefs || {}) };
+  const T = OUT_TYPES[d.type];
+  const isNew = !d.id;
+  const inp = (key, attrs = {}) => el('input', { value: d[key] || '', oninput: (e) => (d[key] = e.target.value.trim()), autocapitalize: 'off', spellcheck: 'false', ...attrs });
+  const result = el('div', { class: 'small' });
+  const body = el('div', { class: 'form' },
+    el('p', { class: 'muted small' }, T[3]),
+    field('Name', inp('name', { placeholder: T[0] })),
+    T[1] ? field(T[1], inp('url', { placeholder: T[2], inputmode: 'url' })) : null,
+    T[4] ? field(T[4], inp('token', { type: 'password', autocomplete: 'off', placeholder: d.token === '•' ? 'Saved (type to replace)' : d.type === 'json' ? 'Bearer … or Basic …' : '' }),
+      d.token === '•' ? 'Leave as it is to keep the saved one.' : null) : null,
+    d.type === 'telegram' ? field('Chat ID', inp('chatId', { placeholder: '123456789' })) : null,
+    d.type === 'json' ? field('Custom body (optional)', el('textarea', { rows: 4, placeholder: '{"text": "{{emoji}} {{title}}: {{message}}"}', oninput: (e) => (d.template = e.target.value), spellcheck: 'false' }, d.template || ''),
+      'Placeholders: {{title}} {{message}} {{level}} {{source}} {{url}} {{page}} {{time}} {{emoji}}. Starting with { or [ sends JSON (values are escaped); anything else is sent as text.') : null,
+    el('h4', { class: 'sub-h' }, 'What to send'),
+    toggle('When an app tile goes down', d.prefs.apps, (v) => (d.prefs.apps = v)),
+    toggle('When something in the Services widget goes down', d.prefs.services, (v) => (d.prefs.services = v)),
+    toggle('When it’s back up / resolved', d.prefs.recovered, (v) => (d.prefs.recovered = v)),
+    field('Webhook notices', select(NOTICE_LEVELS, d.prefs.notices, (v) => (d.prefs.notices = v))),
+    toggle('Follow quiet hours (only errors then)', d.quiet !== false, (v) => (d.quiet = v)),
+    toggle('On', d.enabled !== false, (v) => (d.enabled = v)),
+    el('div', { class: 'inline' }, el('button', { class: 'btn small', onclick: async (e) => {
+      const btn = e.currentTarget; btn.disabled = true; result.className = 'small muted'; result.textContent = 'Sending…';
+      try { const r = await api('POST', `/api/u/${S.slug}/hooks-out-test`, d); result.className = `small ${r.ok ? 'ok' : 'err'}`; result.textContent = r.ok ? 'Sent ✓ — check it arrived' : `Failed: ${r.error}`; }
+      catch (err) { result.className = 'small err'; result.textContent = err.message; }
+      btn.disabled = false;
+    } }, 'Send a test'), result));
+  const m = modal({
+    title: isNew ? `Send alerts to ${T[0]}` : `Edit ${d.name || T[0]}`, body,
+    actions: [
+      el('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
+      el('button', { class: 'btn primary', onclick: async () => {
+        try {
+          await api(isNew ? 'POST' : 'PUT', `/api/u/${S.slug}/hooks-out${isNew ? '' : `/${d.id}`}`, d);
+          toast(isNew ? `Alerts will go to ${d.name || T[0]}` : 'Saved', 'ok'); m.close(); onDone();
+        } catch (e) { toast(e.message, 'error'); }
+      } }, isNew ? 'Add' : 'Save'),
+    ],
+  });
 }
 
 // ------------------------------------------------------------------ Security

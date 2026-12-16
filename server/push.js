@@ -131,16 +131,21 @@ async function notify(slug, theme, events) {
 }
 
 let timer = null;
+// Other things that want the monitor's events (outgoing webhooks): which pages to watch, and a listener
+let extraPages = () => [];
+const listeners = [];
+function watch(getSlugs, onEvents) { extraPages = getSlugs; listeners.push(onEvents); }
 // getChecks(slug) → [{ key, name, state: 'up'|'down'|'', why, group: 'apps'|'services' }]
 function start(getChecks, getPages, everyMs = 60e3) {
   if (timer) return;
   const tick = async () => {
-    const pages = [...new Set(load().map((s) => s.slug))];
+    const pages = [...new Set([...load().map((s) => s.slug), ...extraPages()])];
     for (const slug of pages) {
       try {
         const page = getPages(slug);
         if (!page) { dropPage(slug); continue; }
         const events = evaluate(slug, await getChecks(page));
+        for (const fn of listeners) { try { fn(slug, page, events); } catch (e) { console.warn(`[jarvis] ${e.message}`); } }
         await notify(slug, page.theme, events);
       } catch (e) { console.warn(`[jarvis] alert check for /${slug} failed: ${e.message}`); }
     }
@@ -149,4 +154,4 @@ function start(getChecks, getPages, everyMs = 60e3) {
   setTimeout(tick, 15e3);
 }
 
-module.exports = { publicKey, subscribe, unsubscribe, forPage, find, send, start, renamePage, dropPage, evaluate, message, DEFAULT_PREFS };
+module.exports = { watch, publicKey, subscribe, unsubscribe, forPage, find, send, start, renamePage, dropPage, evaluate, message, DEFAULT_PREFS };

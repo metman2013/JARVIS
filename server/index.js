@@ -16,6 +16,7 @@ const { request, cached, isOverridden } = require('./net');
 const monitors = require('./monitors');
 const push = require('./push');
 const notices = require('./notices');
+const outbound = require('./outbound');
 const pkg = require('../package.json');
 
 const PORT = +process.env.PORT || 80;
@@ -128,7 +129,7 @@ app.post('/api/users', requireAdmin, (req, res) => {
 // admin login / trusted network) — this matters when ADMIN_PASSWORD is unset and everyone counts as admin.
 const requireOwnerIfLocked = (req, res, next) => (!req.user.passwordHash || auth.canEdit(req, req.user)
   ? next() : res.status(401).json({ error: `“${req.user.name || req.user.slug}” has its own password: log in to that page first` }));
-app.delete('/api/users/:slug', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => { push.dropPage(req.user.slug); notices.dropPage(req.user.slug); res.json({ ok: store.deleteUser(req.user.slug) }); });
+app.delete('/api/users/:slug', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => { push.dropPage(req.user.slug); notices.dropPage(req.user.slug); outbound.dropPage(req.user.slug); res.json({ ok: store.deleteUser(req.user.slug) }); });
 // Change a page's address. Anyone who can edit the page may (its owner, or the admin).
 app.post('/api/users/:slug/rename', loadUser, requireEdit, (req, res) => {
   const oldSlug = req.user.slug;
@@ -136,6 +137,7 @@ app.post('/api/users/:slug/rename', loadUser, requireEdit, (req, res) => {
   if (!nu) return res.status(400).json({ error: 'That address is invalid or already taken (use lowercase letters, numbers or dashes)' });
   push.renamePage(oldSlug, nu.slug);
   notices.renamePage(oldSlug, nu.slug);
+  outbound.renamePage(oldSlug, nu.slug);
   // Keep whoever was logged in to the page logged in at its new address
   const s = auth.getSession(req);
   if (s.users.includes(oldSlug)) auth.setSession(req, res, { ...s, users: s.users.map((x) => (x === oldSlug ? nu.slug : x)) });
@@ -392,6 +394,8 @@ async function pageChecks(user) {
   }
   return checks;
 }
+outbound.setInstance(push.publicKey());
+push.watch(outbound.slugsWithDestinations, (slug, page, events) => { if (events.length) outbound.sendStatus(slug, events); });
 push.start(pageChecks, (slug) => store.getUser(slug));
 
 app.get('/api/push/key', (req, res) => res.json({ publicKey: push.publicKey() }));
@@ -430,6 +434,8 @@ const hookBody = [express.urlencoded({ extended: false, limit: '256kb' }), expre
 app.all('/hook/:token', ...hookBody, (req, res) => {
   const hook = notices.byToken(req.params.token);
   if (!hook) return res.status(404).json({ error: 'Unknown webhook' });
+  // Something this dashboard sent itself (an outgoing webhook pointed back here): ignore, or it would loop
+  if (req.get('x-jarvis-out') && req.get('x-jarvis-out') === outbound.instance()) return res.json({ ok: true, ignored: 'sent by this dashboard' });
   const user = store.getUser(hook.slug);
   if (!user) return res.status(404).json({ error: 'Unknown webhook' });
   const r = hookRate.get(hook.token) || { n: 0, t: Date.now() };
@@ -466,6 +472,7 @@ async function flushNotices(slug, items) {
   const u = store.getUser(slug);
   if (!u) return;
   const icon = `/app-icons/${['jarvis', 'floral', 'midnight', 'daylight'].includes(u.theme) ? u.theme : 'midnight'}-192.png`;
+  outbound.sendNotices(slug, items, notices.wants).catch((e) => console.warn(`[jarvis] outgoing webhooks: ${e.message}`));
   const sent = new Set();
   for (const sub of push.forPage(slug)) {
     const mine = items.filter((x) => notices.wants(sub.prefs, x.notice, x.why, x.quiet));
@@ -500,6 +507,26 @@ app.post('/api/u/:slug/hooks/:id/test', loadUser, requireEdit, (req, res) => {
   const ev = notices.parse({ title: `Test from ${hook.name}`, message: 'If your devices have alerts on, they get this too.', severity: 'warning', key: `test-${Date.now()}` }, {}, {});
   res.json({ ok: true, notices: takeNotices(req.user, hook, ev) });
 });
+
+// Outgoing webhooks (Settings → Alerts → Send to other apps). Editors only: URLs and tokens are secrets.
+const baseOf = (req) => `${req.protocol}://${req.get('host')}`;
+function notOwnHook(body) {
+  const m = /\/hook\/([\w-]{16,})/.exec(String((body && body.url) || ''));
+  if (m && notices.byToken(m[1])) throw Object.assign(new Error('That is one of this dashboard’s own webhook addresses: sending there would loop'), { status: 400 });
+}
+const outRoute = (fn) => (req, res) => { try { notOwnHook(req.body); res.json(fn(req)); } catch (e) { res.status(e.status || 400).json({ error: e.message }); } };
+app.get('/api/u/:slug/hooks-out', loadUser, requireEdit, (req, res) => res.json(outbound.listView(req.user.slug)));
+app.post('/api/u/:slug/hooks-out', loadUser, requireEdit, outRoute((req) => outbound.create(req.user.slug, req.body, baseOf(req))));
+app.put('/api/u/:slug/hooks-out/:id', loadUser, requireEdit, outRoute((req) => {
+  const d = outbound.update(req.user.slug, req.params.id, req.body, baseOf(req));
+  if (!d) throw Object.assign(new Error('Not found'), { status: 404 });
+  return d;
+}));
+app.delete('/api/u/:slug/hooks-out/:id', loadUser, requireEdit, (req, res) => res.json({ ok: outbound.remove(req.user.slug, req.params.id) }));
+app.post('/api/u/:slug/hooks-out-test', loadUser, requireEdit, wrap(async (req, res) => {
+  try { notOwnHook(req.body); res.json(await outbound.test(req.user.slug, req.body, baseOf(req))); }
+  catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+}));
 
 // ---------- icons
 app.get('/api/icons/guess', requireAnyEditor, wrap(async (req, res) => res.json({ icon: await icons.guessIcon(req.query.name, req.query.url) })));
