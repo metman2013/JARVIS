@@ -649,3 +649,13 @@ input.busy { background-image: linear-gradient(90deg, transparent, color-mix(in 
 .ham-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 .ham-chk input { accent-color: var(--accent); width: 16px; height: 16px; }
 .ham-off { opacity: .45; pointer-events: none; }
+
+/* ---- dragging widgets (edit mode, wider screens) */
+.layout.widget-drag .panel-h { cursor: grab; touch-action: none; user-select: none; }
+.layout.widget-drag .widget { outline: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 3px; }
+.widget-ghost { position: fixed !important; left: 0; top: 0; z-index: 400; pointer-events: none; opacity: .92; box-shadow: 0 24px 60px rgba(0,0,0,.45); max-height: 70vh; overflow: hidden; }
+.widget-ph { border: 2px dashed var(--accent); border-radius: 14px; opacity: .55; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.col-empty { min-height: 160px; }
+.col-drop { display: grid; place-items: center; min-height: 160px; border: 2px dashed var(--panel-border); border-radius: 14px; text-align: center; padding: 12px; }
+.col-drop[hidden] { display: none; }
+body.is-dragging .layout.widget-drag .panel-h { cursor: grabbing; }

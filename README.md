@@ -112,6 +112,7 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
 - **✎ (pencil)** turns on edit mode: add apps or folders, drag to arrange, click a tile to edit it, or click **×** to delete it. To finish, click any empty spot, press **Esc**, or click ✓.
 - **Adding apps**: in edit mode, paste a web address anywhere on the page (or type it in the search box and pick **Add … to the page**). The dashboard opens the site to get its name and icon. Home-network addresses become apps with a status dot; anything else becomes a website link. A **From Docker** row shows running containers with a web port that aren't on the page yet: tap one to add it, or **×** to stop suggesting it.
 - **Red dot**: tap it to see why the app looks offline, check again, change how it is checked, or mark it as a website.
+- **Arranging widgets**: in edit mode (on a computer or a tablet held sideways), drag a widget by its title bar to move it up or down, or across to the other column. The layout is saved with the page.
 - **⚙ on each widget** opens that widget's settings. Settings also has a **Find a setting** box.
 - **Setup guide**: a new, empty page asks for its name, look, weather location, apps and (where page passwords are used) a password. Run it again from Settings → Look.
 - **Icons**: type `di:<name>` to use dashboard-icons (for example `di:sonarr`), paste a URL, upload a file, use **Find icon**, or use **Use site icon**. **Save locally** downloads the icon so it works offline.

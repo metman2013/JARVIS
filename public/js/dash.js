@@ -170,15 +170,25 @@ export function render() {
   const hm = w.ham || {};
   if (hm.enabled && hm.panel !== false) place('ham', panel('ham', hm.title || 'Amateur Radio', el('div', { class: 'hr-body' }, loadingNode())));
 
+  // Widgets keep the order they were dragged into (Settings keeps the column)
+  const order = Array.isArray(a.widgetOrder) ? a.widgetOrder : [];
+  const rank = (n) => { const i = order.indexOf(n.id.replace(/^w-/, '')); return i < 0 ? 999 : i; };
+  for (const col of [left, right]) col.sort((x, y) => rank(x) - rank(y));
+  const dragCols = S.editing && S.me.canEdit && !window.matchMedia('(max-width: 720px)').matches;
+  const colNode = (side, list) => (list.length || dragCols
+    ? el('aside', { class: `col col-${side}${list.length ? '' : ' col-empty'}`, 'data-side': side }, list.length ? list : el('div', { class: 'col-drop muted small' }, 'Drag a widget here'))
+    : null);
+
   const tabs = a.phoneLayout !== 'scroll';
   document.body.classList.toggle('phone-tabs', tabs && (left.length + right.length) > 0);
-  const layout = el('main', { class: `layout${left.length ? '' : ' no-left'}${right.length ? '' : ' no-right'}`, 'data-view': 'home' },
-    left.length ? el('aside', { class: 'col col-left' }, left) : null,
+  const hasL = left.length || dragCols, hasR = right.length || dragCols;
+  const layout = el('main', { class: `layout${hasL ? '' : ' no-left'}${hasR ? '' : ' no-right'}${dragCols ? ' widget-drag' : ''}`, 'data-view': 'home' },
+    colNode('left', left),
     el('section', { class: 'center' }, hero(), S.cfg.appearance.briefing !== false ? el('div', { class: 'briefing', id: 'briefing' }) : null, el('div', { id: 'suggest' }), el('div', { class: 'apps-grid', id: 'apps' })),
-    right.length ? el('aside', { class: 'col col-right' }, right) : null);
+    colNode('right', right));
 
   const shown = [...left, ...right].map((n) => n.id.replace(/^w-/, ''));
-  $('#app').replaceChildren(topbar(), hamTickerBar(), layout, statusbar(), tabs ? phoneNav(shown) : null);
+  $('#app').replaceChildren(...[topbar(), hamTickerBar(), layout, statusbar(), tabs ? phoneNav(shown) : null].filter(Boolean));
   setView(validView(sessionStorage.getItem(`view:${slug}`)), false);
   renderApps();
   renderWeather(); renderStats(); renderCalendar(); renderDocker(); renderNotices(); renderHam(); applyStatus(); tickClock();
@@ -490,9 +500,59 @@ function renderBriefing() {
 const WIDGET_SECTION = { weather: 'Weather', calendar: 'Calendar', stats: 'Server stats', docker: 'Docker containers', services: 'Services', notices: 'Notices', ham: 'Amateur radio' };
 function panel(key, title, body) {
   return el('section', { class: `panel widget widget-${key}`, id: `w-${key}` },
-    el('header', { class: 'panel-h' }, el('span', { class: 'panel-t' }, title), el('span', { class: 'panel-x' }),
+    el('header', { class: 'panel-h', onpointerdown: (e) => widgetDrag(e, key) }, el('span', { class: 'panel-t' }, title), el('span', { class: 'panel-x' }),
       S.me.canEdit ? el('button', { class: 'panel-gear', title: `${title} settings`, 'aria-label': `${title} settings`, onclick: () => openSettings('widgets', WIDGET_SECTION[key]) }, svg(ICONS.gear)) : null),
     el('div', { class: 'panel-b' }, body));
+}
+// ---- drag widgets by their title bar in edit mode: reorder, or move to the other column
+function widgetDrag(e, key) {
+  const layout = $('.layout.widget-drag');
+  if (!layout || e.button > 0 || e.target.closest('button, a, input, select')) return;
+  const node = $(`#w-${key}`);
+  const r = node.getBoundingClientRect();
+  const dx = e.clientX - r.left, dy = e.clientY - r.top, x0 = e.clientX, y0 = e.clientY;
+  let ghost = null, ph = null;
+  const move = (ev) => {
+    if (!ghost) {
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+      ph = el('div', { class: 'widget-ph', style: { height: `${Math.min(r.height, 220)}px` } });
+      node.before(ph);
+      ghost = node; ghost.classList.add('widget-ghost'); ghost.style.width = `${r.width}px`;
+      document.body.classList.add('is-dragging');
+    }
+    ev.preventDefault();
+    ghost.style.transform = `translate(${ev.clientX - dx}px, ${ev.clientY - dy}px)`;
+    // Column under the pointer, or the nearest one when between them
+    const cols = $$('.layout .col');
+    const mid = (c) => { const b = c.getBoundingClientRect(); return b.left + b.width / 2; };
+    let col = cols.find((c) => { const b = c.getBoundingClientRect(); return ev.clientX >= b.left && ev.clientX <= b.right; });
+    if (!col) col = cols.slice().sort((a, b) => Math.abs(mid(a) - ev.clientX) - Math.abs(mid(b) - ev.clientX))[0];
+    if (!col) return;
+    const others = [...col.querySelectorAll(':scope > .widget')].filter((w) => w !== ghost);
+    const before = others.find((w) => { const b = w.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; });
+    const hint = col.querySelector(':scope > .col-drop');
+    if (hint) hint.hidden = true;
+    if (before) before.before(ph); else col.append(ph);
+  };
+  const up = () => {
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+    if (!ghost) return;
+    suppressClick = true; setTimeout(() => (suppressClick = false), 80);
+    document.body.classList.remove('is-dragging');
+    ph.replaceWith(ghost);
+    ghost.classList.remove('widget-ghost'); ghost.style.transform = ''; ghost.style.width = '';
+    // Save every widget's column and the new order
+    const w = S.cfg.widgets, orderList = [];
+    for (const col of $$('.layout .col')) for (const n of col.querySelectorAll(':scope > .widget')) {
+      const k = n.id.replace(/^w-/, '');
+      if (w[k]) w[k].side = col.dataset.side;
+      orderList.push(k);
+    }
+    const prev = Array.isArray(S.cfg.appearance.widgetOrder) ? S.cfg.appearance.widgetOrder : [];
+    S.cfg.appearance.widgetOrder = [...orderList, ...prev.filter((k) => !orderList.includes(k))];
+    save(); render();
+  };
+  window.addEventListener('pointermove', move, { passive: false }); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
 }
 const loadingNode = () => el('div', { class: 'muted small pad' }, 'Loading…');
 
@@ -813,8 +873,8 @@ function renderNotices() {
     return r;
   };
   const done = S.notices.filter((n) => n.resolved || n.level === 'info' || n.level === 'ok');
-  box.replaceChildren(el('div', { class: 'nt-list' }, S.notices.map(row)),
-    S.me.canEdit && done.length > 1 ? el('button', { class: 'btn small nt-clear', onclick: () => act(() => api('POST', `/api/u/${slug}/notices-clear`, { which: 'done' }), 'Cleared') }, `Clear ${done.length} handled`) : null);
+  box.replaceChildren(...[el('div', { class: 'nt-list' }, S.notices.map(row)),
+    S.me.canEdit && done.length > 1 ? el('button', { class: 'btn small nt-clear', onclick: () => act(() => api('POST', `/api/u/${slug}/notices-clear`, { which: 'done' }), 'Cleared') }, `Clear ${done.length} handled`) : null].filter(Boolean));
 }
 // Opened from a notification: show the Notices tab and point at the notice
 function showNotice(id) {
