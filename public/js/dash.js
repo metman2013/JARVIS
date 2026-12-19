@@ -1243,7 +1243,8 @@ function refreshFolder() {
   if (!f) return folderModal.close();
   const grid = $('.folder-grid', folderModal.root);
   grid.replaceChildren(...f.item.items.map((a) => tile(a, f.item.id)));
-  if (S.editing) grid.append(el('button', { class: 'tile add-tile', onclick: () => editApp(null, f.item.id) }, el('div', { class: 'tile-icon' }, svg(ICONS.plus)), el('div', { class: 'tile-text' }, el('div', { class: 'tile-label' }, 'Add app'))));
+  // Anyone who can edit can add straight into the open folder, in or out of edit mode
+  if (S.me.canEdit) grid.append(el('button', { class: 'tile add-tile', onclick: () => editApp(null, f.item.id) }, el('div', { class: 'tile-icon' }, svg(ICONS.plus)), el('div', { class: 'tile-text' }, el('div', { class: 'tile-label' }, 'Add app'))));
   applyStatus();
 }
 // Undo: keep a copy of the apps before a change, offer to put it back
@@ -1355,23 +1356,27 @@ export async function editApp(id, intoFolder = null) {
     preview.replaceChildren(iconNode({ ...a }));
     a.color ? preview.style.setProperty('--tile-color', a.color) : preview.style.removeProperty('--tile-color');
   };
-  const nameI = el('input', { value: a.name, placeholder: 'Plex', oninput: (e) => (a.name = e.target.value) });
+  const nameI = el('input', { value: a.name, placeholder: existing ? 'Plex' : 'Plex  (or leave it: the address fills it in)', oninput: (e) => (a.name = e.target.value) });
   const urlI = el('input', { value: a.url, placeholder: existing ? 'http://192.168.1.12:32400' : 'Paste an address: name and icon fill in', inputmode: 'url', autocapitalize: 'off', oninput: (e) => (a.url = e.target.value.trim()) });
   // New app: once an address is typed or pasted, fill in the name, icon and type from the site
-  let filledFor = '';
-  const fillFromUrl = async () => {
+  let filledFor = '', filling = null;
+  const fillFromUrl = () => {
     const u = a.url;
-    if (existing || !u || u === filledFor || !looksLikeUrl(u)) return;
+    if (existing || !u || !looksLikeUrl(u)) return Promise.resolve();
+    if (u === filledFor) return filling || Promise.resolve(); // already looked up, or still on its way
     filledFor = u;
     urlI.classList.add('busy');
-    try {
-      const info = await api('GET', `/api/link-info?url=${encodeURIComponent(u)}`);
-      if (a.url !== u) return;
-      a.url = info.url; urlI.value = info.url;
-      if (!a.name.trim()) { a.name = info.name; nameI.value = info.name; }
-      if (!a.icon && info.icon) setIcon(info.icon);
-      if (!a.kind) { a.kind = info.kind; a.ping = info.kind !== 'link'; if (typeSel) typeSel.value = info.kind; }
-    } catch {} finally { urlI.classList.remove('busy'); }
+    filling = (async () => {
+      try {
+        const info = await api('GET', `/api/link-info?url=${encodeURIComponent(u)}`);
+        if (a.url !== u) return;
+        a.url = info.url; urlI.value = info.url;
+        if (!a.name.trim()) { a.name = info.name; nameI.value = info.name; }
+        if (!a.icon && info.icon) setIcon(info.icon);
+        if (!a.kind) { a.kind = info.kind; a.ping = info.kind !== 'link'; if (typeSel) typeSel.value = info.kind; }
+      } catch {} finally { urlI.classList.remove('busy'); }
+    })();
+    return filling;
   };
   urlI.addEventListener('change', fillFromUrl);
   urlI.addEventListener('paste', () => setTimeout(fillFromUrl, 0));
@@ -1386,7 +1391,8 @@ export async function editApp(id, intoFolder = null) {
 
   const body = el('div', { class: 'form' },
     el('div', { class: 'icon-row' }, preview, el('div', { class: 'grow' },
-      ...(existing ? [field('Name', nameI), field('URL', urlI)] : [field('Address', urlI), field('Name', nameI)]))),
+      field('Name', nameI),
+      field('Address', urlI))),
     field('Icon', iconI, 'Use di:name for dashboard-icons (e.g. di:sonarr), a URL, or upload your own.'),
     el('div', { class: 'btn-row' },
       el('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
@@ -1428,7 +1434,8 @@ export async function editApp(id, intoFolder = null) {
       field('Open in', select([['', 'Default'], ['new', 'New tab'], ['same', 'Same tab']], a.newTab === true ? 'new' : a.newTab === false ? 'same' : '', (v) => { if (v === '') delete a.newTab; else a.newTab = v === 'new'; }))));
   drawPreview();
 
-  const commit = () => {
+  const commit = async () => {
+    if (!a.name.trim() && a.url && !existing) await fillFromUrl();
     if (!a.name.trim()) return toast('Give it a name', 'warn');
     if (existing) removeById(a.id);
     if (!existing && !a.icon) autoIcon(a);
@@ -1449,8 +1456,8 @@ export async function editApp(id, intoFolder = null) {
       el('button', { class: 'btn primary', onclick: commit }, existing ? 'Save' : 'Add'),
     ],
   });
-  body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { if (e.target === urlI && !existing && !a.name.trim()) return fillFromUrl().then(() => nameI.focus()); commit(); } });
-  if (!existing && !matchMedia('(pointer: coarse)').matches) setTimeout(() => urlI.focus(), 50);
+  body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { commit(); } });
+  if (!existing && !matchMedia('(pointer: coarse)').matches) setTimeout(() => nameI.focus(), 50);
 }
 // How an app's online dot is worked out: automatic (container, else the web address), or an explicit check.
 function checkField(a) {
