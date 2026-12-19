@@ -184,7 +184,7 @@ export function render() {
   const hasL = left.length || dragCols, hasR = right.length || dragCols;
   const layout = el('main', { class: `layout${hasL ? '' : ' no-left'}${hasR ? '' : ' no-right'}${dragCols ? ' widget-drag' : ''}`, 'data-view': 'home' },
     colNode('left', left),
-    el('section', { class: 'center' }, hero(), S.cfg.appearance.briefing !== false ? el('div', { class: 'briefing', id: 'briefing' }) : null, el('div', { id: 'suggest' }), el('div', { class: 'apps-grid', id: 'apps' })),
+    el('section', { class: 'center' }, el('div', { class: 'hero-row' }, hero(), S.cfg.appearance.briefing !== false ? el('div', { class: 'briefing', id: 'briefing' }) : null), el('div', { id: 'suggest' }), el('div', { class: 'apps-grid', id: 'apps' })),
     colNode('right', right));
 
   const shown = [...left, ...right].map((n) => n.id.replace(/^w-/, ''));

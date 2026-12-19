@@ -659,3 +659,14 @@ input.busy { background-image: linear-gradient(90deg, transparent, color-mix(in 
 .col-drop { display: grid; place-items: center; min-height: 160px; border: 2px dashed var(--panel-border); border-radius: 14px; text-align: center; padding: 12px; }
 .col-drop[hidden] { display: none; }
 body.is-dragging .layout.widget-drag .panel-h { cursor: grabbing; }
+
+/* ---- clock and briefing side by side when the middle column is wide, to leave room for apps */
+.center { container-type: inline-size; }
+.hero-row { display: flex; flex-direction: column; align-items: center; }
+.briefing { gap: 5px; line-height: 1.45; margin-bottom: 20px; }
+@container (min-width: 760px) {
+  .hero-row { flex-direction: row; justify-content: center; gap: 34px; margin-bottom: 18px; }
+  .center .hero-row .hero { flex: none; }
+  .center .hero-row .briefing { margin: 0; max-width: 520px; flex: 0 1 520px; font-size: 14.5px; }
+  .theme-jarvis .hero-row .briefing { border-top: 0; border-bottom: 0; border-left: 1px solid rgba(0, 229, 255, .25); background: linear-gradient(90deg, rgba(0, 229, 255, .06), transparent); padding: 8px 18px; }
+}
