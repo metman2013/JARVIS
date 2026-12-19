@@ -670,3 +670,14 @@ body.is-dragging .layout.widget-drag .panel-h { cursor: grabbing; }
   .center .hero-row .briefing { margin: 0; max-width: 520px; flex: 0 1 520px; font-size: 14.5px; }
   .theme-jarvis .hero-row .briefing { border-top: 0; border-bottom: 0; border-left: 1px solid rgba(0, 229, 255, .25); background: linear-gradient(90deg, rgba(0, 229, 255, .06), transparent); padding: 8px 18px; }
 }
+
+/* ---- status at the top right (same text as the bottom bar) */
+.top-status { border: 0; background: none; font: inherit; font-size: 12px; cursor: pointer; padding: 6px 8px; margin-right: 4px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.top-status[hidden] { display: none; }
+.top-status .ts-short { display: none; }
+@media (max-width: 1600px) { .top-status .ts-long { display: none; } .top-status .ts-short { display: inline; } }
+@media (max-width: 720px) { .top-status { display: none !important; } }
+.theme-jarvis .top-status { letter-spacing: .08em; }
+.down-list { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; min-width: 180px; }
+.down-i { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.down-i .dot { position: static; flex: none; }

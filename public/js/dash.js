@@ -203,6 +203,8 @@ function topbar() {
       a.subtitle ? el('div', { class: 'brand-sub' }, a.subtitle) : null),
     S.cfg.widgets.search.enabled ? searchBox() : el('div'),
     el('div', { class: 'top-actions' },
+      !S.editing && S.cfg.appearance.statusDots !== false ? el('button', { class: 'sb-status top-status', type: 'button', hidden: true, onclick: (e) => showDownList(e.currentTarget) },
+        el('span', { class: 'ts-long' }), el('span', { class: 'ts-short' })) : null,
       S.editing ? el('span', { id: 'save-ind', class: 'save-ind', 'data-state': saveState || 'saved' }, saveState === 'error' ? 'Not saved!' : 'Saved') : null,
       S.editing ? el('button', { class: 'btn small add-b', title: 'Add app', onclick: () => editApp(null) }, svg(ICONS.plus), el('span', { class: 'lbl' }, 'App')) : null,
       S.editing ? el('button', { class: 'btn small add-b', title: 'Add folder', onclick: addFolder }, svg(ICONS.folder), el('span', { class: 'lbl' }, 'Folder')) : null,
@@ -1092,6 +1094,13 @@ async function refreshAll() {
 }
 
 // ---- status bar
+// Click the status at the top: list what's offline
+function showDownList(anchor) {
+  const h = S.health || { down: [], total: 0, up: 0 };
+  popover(anchor, el('div', { class: 'down-list' },
+    el('div', { class: 'muted small' }, h.down.length ? `${h.down.length} of ${h.total} offline` : `All ${h.total} apps online`),
+    h.down.map((n) => el('div', { class: 'down-i' }, el('i', { class: 'dot', 'data-state': 'down' }), n))));
+}
 function statusbar() {
   return el('footer', { class: 'statusbar' }, el('span', { class: 'sb-status' }), el('span', { class: 'sb-right muted', title: `Commit ${S.info.build.sha}` }, `build ${S.info.build.number}`));
 }
@@ -1722,13 +1731,26 @@ function applyStatus() {
     const anyDown = (f.items || []).some((a) => down.includes(a.name));
     $$(`[data-dot="${CSS.escape(f.id)}"]`).forEach((d) => (d.dataset.state = anyDown ? 'down' : ''));
   }
-  const sb = $('.sb-status');
+  const sb = $('.statusbar .sb-status');
+  const jarvis = S.cfg.theme === 'jarvis';
   if (sb) {
-    const jarvis = S.cfg.theme === 'jarvis';
     if (!total) sb.textContent = jarvis ? 'SYSTEMS ONLINE' : '';
     else if (!down.length) sb.textContent = jarvis ? `ALL SYSTEMS NOMINAL · ${up}/${total} SERVICES ONLINE` : `All ${total} services online`;
     else sb.textContent = jarvis ? `WARNING · ${down.length} SERVICE${down.length > 1 ? 'S' : ''} OFFLINE: ${down.join(', ').toUpperCase()}` : `${up}/${total} online — offline: ${down.join(', ')}`;
     sb.dataset.state = down.length ? 'down' : 'ok';
+  }
+  // The same status at the top right, shortened to fit (the full list is a click away)
+  const ts = $('.top-status');
+  if (ts) {
+    ts.hidden = !total;
+    const long = !down.length
+      ? (jarvis ? `ALL SYSTEMS NOMINAL · ${up}/${total} SERVICES ONLINE` : `All ${total} services online`)
+      : (jarvis ? `WARNING · ${down.length} SERVICE${down.length > 1 ? 'S' : ''} OFFLINE` : `${down.length} offline · ${up}/${total} online`);
+    const short = !down.length ? (jarvis ? `NOMINAL · ${up}/${total}` : `${up}/${total} online`) : (jarvis ? `${down.length} OFFLINE` : `${down.length} offline`);
+    ts.querySelector('.ts-long').textContent = long;
+    ts.querySelector('.ts-short').textContent = short;
+    ts.title = down.length ? `Offline: ${down.join(', ')}` : `${up} of ${total} online`;
+    ts.dataset.state = down.length ? 'down' : 'ok';
   }
   S.health = { up, total, down };
   renderBriefing();
