@@ -438,7 +438,7 @@ function renderBriefing() {
         w += `, ${snow ? 'snow' : 'rain'} likely around ${new Date(wet.time).toLocaleTimeString(undefined, { hour: 'numeric' })}`;
       } else if (!evening && today && today.pop < 20) w += ', no rain expected';
     }
-    sentences.push(w + '.');
+    sentences.push(['cloud', w + '.']);
   }
 
   // Calendar
@@ -455,30 +455,33 @@ function renderBriefing() {
       let c = `You have ${n} ${n === 1 ? v.events[0] : v.events[1]} today`;
       if (next) c += `; next${new Date(next.start) <= now ? ' (now)' : ''}: ${next.title} at ${fmtT(new Date(next.start))}`;
       else c += `: ${left.map((e) => e.title).slice(0, 2).join(' and ')}`;
-      sentences.push(c + '.');
+      sentences.push(['calendar', c + '.']);
     } else if (!calFailed) {
       const tKey = ymd(tomorrow);
       const first = evs.find((e) => (e.allDay ? e.start === tKey : ymd(new Date(e.start)) === tKey));
-      sentences.push(first && now.getHours() >= 15 ? `${v.clear}. ${v.tomorrow} ${first.title}${first.allDay ? '' : ` at ${fmtT(new Date(first.start))}`}.` : `${v.clear}.`);
+      sentences.push(['calendar', first && now.getHours() >= 15 ? `${v.clear}. ${v.tomorrow} ${first.title}${first.allDay ? '' : ` at ${fmtT(new Date(first.start))}`}.` : `${v.clear}.`]);
     }
   }
 
   // Services
   const th = S.health, sh = S.svcHealth;
   const h = th || sh ? { total: ((th && th.total) || 0) + ((sh && sh.total) || 0), down: [...((th && th.down) || []), ...((sh && sh.down) || [])] } : null;
-  if (h && h.total) sentences.push(h.down.length ? v.someDown(h.down.slice(0, 3).join(', ') + (h.down.length > 3 ? ` and ${h.down.length - 3} more` : '')) : v.allOk(h.total));
+  if (h && h.total) sentences.push(['pulse', h.down.length ? v.someDown(h.down.slice(0, 3).join(', ') + (h.down.length > 3 ? ` and ${h.down.length - 3} more` : '')) : v.allOk(h.total), h.down.length ? 'bad' : 'ok']);
 
   // Webhook notices still open
   const open = openNotices();
-  if (open.length) sentences.push(v.notices(open.length, open.slice(0, 2).map((n) => n.title).join('; ') + (open.length > 2 ? ` and ${open.length - 2} more` : '')));
+  if (open.length) sentences.push(['bell', v.notices(open.length, open.slice(0, 2).map((n) => n.title).join('; ') + (open.length > 2 ? ` and ${open.length - 2} more` : '')), 'warn']);
 
   // Band conditions (amateur radio)
   const hb = hamBriefing();
-  if (hb) sentences.push(hb);
+  if (hb) sentences.push(['antenna', hb]);
 
-  const text = sentences.join(' ');
-  if (box.textContent === text) return;
-  box.textContent = text;
+  // One line per topic, each with its own icon, so it reads as a list rather than one long sentence
+  const text = sentences.map((x) => x[1]).join('\n');
+  if (box.dataset.text === text) return;
+  box.dataset.text = text;
+  box.replaceChildren(...sentences.map(([ic, t, tone]) => el('div', { class: `br-line${tone ? ` br-${tone}` : ''}` },
+    el('span', { class: 'br-ic', 'aria-hidden': 'true' }, svg(ICONS[ic] || ICONS.grid)), el('span', { class: 'br-t' }, t))));
   box.classList.toggle('empty', !text);
   box.classList.remove('typed'); void box.offsetWidth; box.classList.add('typed');
 }
