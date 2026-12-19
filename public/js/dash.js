@@ -176,13 +176,16 @@ export function render() {
   for (const col of [left, right]) col.sort((x, y) => rank(x) - rank(y));
   const dragCols = S.editing && S.me.canEdit && !window.matchMedia('(max-width: 720px)').matches;
   const colNode = (side, list) => (list.length || dragCols
-    ? el('aside', { class: `col col-${side}${list.length ? '' : ' col-empty'}`, 'data-side': side }, list.length ? list : el('div', { class: 'col-drop muted small' }, 'Drag a widget here'))
+    ? el('aside', { class: `col col-${side}${list.length ? '' : ' col-empty'}`, 'data-side': side }, list.length ? list : el('div', { class: 'col-drop muted small' }, 'Drag a widget here'),
+      dragCols && list.length ? el('div', { class: 'col-resize', title: 'Drag to change the column width · double-click for automatic', onpointerdown: (e) => colResize(e, side), ondblclick: () => { if (a.colWidth) delete a.colWidth[side]; save(); render(); } }) : null)
     : null);
+  const cw = a.colWidth || {};
 
   const tabs = a.phoneLayout !== 'scroll';
   document.body.classList.toggle('phone-tabs', tabs && (left.length + right.length) > 0);
   const hasL = left.length || dragCols, hasR = right.length || dragCols;
-  const layout = el('main', { class: `layout${hasL ? '' : ' no-left'}${hasR ? '' : ' no-right'}${dragCols ? ' widget-drag' : ''}`, 'data-view': 'home' },
+  const layout = el('main', { class: `layout${hasL ? '' : ' no-left'}${hasR ? '' : ' no-right'}${dragCols ? ' widget-drag' : ''}`, 'data-view': 'home',
+    style: [cw.left ? `--cl: ${cw.left}px` : '', cw.right ? `--cr: ${cw.right}px` : ''].filter(Boolean).join('; ') || null },
     colNode('left', left),
     el('section', { class: 'center' }, el('div', { class: 'hero-row' }, hero(), S.cfg.appearance.briefing !== false ? el('div', { class: 'briefing', id: 'briefing' }) : null), el('div', { id: 'suggest' }), el('div', { class: 'apps-grid', id: 'apps' })),
     colNode('right', right));
@@ -501,10 +504,47 @@ function renderBriefing() {
 // ------------------------------------------------------------------ panels
 const WIDGET_SECTION = { weather: 'Weather', calendar: 'Calendar', stats: 'Server stats', docker: 'Docker containers', services: 'Services', notices: 'Notices', ham: 'Amateur radio' };
 function panel(key, title, body) {
-  return el('section', { class: `panel widget widget-${key}`, id: `w-${key}` },
+  const ht = S.cfg.widgets[key] && +S.cfg.widgets[key].height;
+  return el('section', { class: `panel widget widget-${key}${ht ? ' sized' : ''}`, id: `w-${key}`, style: ht ? `--wh: ${ht}px` : null },
+    S.editing && S.me.canEdit ? el('div', { class: 'w-resize', title: 'Drag to change the height · double-click for automatic', onpointerdown: (e) => widgetResize(e, key), ondblclick: () => { delete S.cfg.widgets[key].height; save(); render(); } }) : null,
     el('header', { class: 'panel-h', onpointerdown: (e) => widgetDrag(e, key) }, el('span', { class: 'panel-t' }, title), el('span', { class: 'panel-x' }),
       S.me.canEdit ? el('button', { class: 'panel-gear', title: `${title} settings`, 'aria-label': `${title} settings`, onclick: () => openSettings('widgets', WIDGET_SECTION[key]) }, svg(ICONS.gear)) : null),
     el('div', { class: 'panel-b' }, body));
+}
+// ---- resize in edit mode: a widget's height (bottom handle) and a side column's width (inner edge)
+function dragResize(e, onMove, onDone) {
+  e.preventDefault(); e.stopPropagation();
+  document.body.classList.add('is-resizing');
+  const move = (ev) => { ev.preventDefault(); onMove(ev); };
+  const up = () => {
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+    document.body.classList.remove('is-resizing');
+    suppressClick = true; setTimeout(() => (suppressClick = false), 80);
+    onDone();
+  };
+  window.addEventListener('pointermove', move, { passive: false }); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+}
+function widgetResize(e, key) {
+  const node = $(`#w-${key}`);
+  const top = node.getBoundingClientRect().top;
+  let h = null;
+  dragResize(e, (ev) => {
+    h = Math.round(Math.min(1600, Math.max(110, ev.clientY - top)));
+    node.classList.add('sized'); node.style.setProperty('--wh', `${h}px`);
+  }, () => { if (h) { S.cfg.widgets[key].height = h; save(); } });
+}
+function colResize(e, side) {
+  const col = $(`.layout .col-${side}`), layout = $('.layout');
+  const b = col.getBoundingClientRect();
+  const handle = e.currentTarget; handle.classList.add('on');
+  let wv = null;
+  dragResize(e, (ev) => {
+    wv = Math.round(Math.min(640, Math.max(220, side === 'left' ? ev.clientX - b.left : b.right - ev.clientX)));
+    layout.style.setProperty(side === 'left' ? '--cl' : '--cr', `${wv}px`);
+  }, () => {
+    handle.classList.remove('on');
+    if (wv) { S.cfg.appearance.colWidth = { ...(S.cfg.appearance.colWidth || {}), [side]: wv }; save(); render(); }
+  });
 }
 // ---- drag widgets by their title bar in edit mode: reorder, or move to the other column
 function widgetDrag(e, key) {
@@ -723,6 +763,11 @@ function renderCalendar() {
   const box = $('#w-calendar .cal-body');
   if (!box) return;
   const data = S.calendar || { events: [], errors: [] };
+  // Month and upcoming events, or upcoming only; the month can also be folded away on this device
+  const agendaOnly = S.cfg.widgets.calendar.view === 'agenda';
+  const foldKey = `cal-folded:${slug}`;
+  const folded = !agendaOnly && localStorage.getItem(foldKey) === '1';
+  if (agendaOnly || folded) S.cal.day = null; // no month to pick a day from
   const today = new Date();
   const view = new Date(today.getFullYear(), today.getMonth() + S.cal.offset, 1);
   const byDay = new Map();
@@ -755,7 +800,7 @@ function renderCalendar() {
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(ev);
     }
-    agenda = [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).slice(0, 8);
+    agenda = [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).slice(0, agendaOnly || folded ? 20 : 8);
   }
   const dayLabel = (k) => {
     const d = new Date(k + 'T12:00'), t = new Date(); t.setHours(12, 0, 0, 0);
@@ -763,12 +808,20 @@ function renderCalendar() {
     return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
   };
   const time = (ev) => ev.allDay ? 'All day' : new Date(ev.start).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: !S.cfg.appearance.clock24 });
-  box.replaceChildren(
-    el('div', { class: 'cal-head' },
-      el('button', { class: 'icon-btn tiny', onclick: () => { S.cal.offset--; renderCalendar(); } }, svg(ICONS.chevL)),
-      el('button', { class: 'cal-title', onclick: () => { S.cal.offset = 0; S.cal.day = null; renderCalendar(); } }, view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })),
-      el('button', { class: 'icon-btn tiny', onclick: () => { S.cal.offset++; renderCalendar(); } }, svg(ICONS.chevR))),
-    el('div', { class: 'cal-grid' }, dow.map((x) => el('span', { class: 'cal-dow' }, x)), cells),
+  const fold = () => { localStorage.setItem(foldKey, folded ? '0' : '1'); if (!folded) { S.cal.day = null; S.cal.offset = 0; } renderCalendar(); };
+  box.classList.toggle('cal-folded', folded);
+  box.replaceChildren(...[
+    agendaOnly ? null : folded
+      ? el('div', { class: 'cal-head' },
+        el('button', { class: 'cal-title', onclick: fold, title: 'Show the month' }, view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })),
+        el('button', { class: 'icon-btn tiny cal-fold folded', title: 'Show the month', 'aria-label': 'Show the month', onclick: fold }, svg(ICONS.chevR)))
+      : el('div', { class: 'cal-head' },
+        el('button', { class: 'icon-btn tiny', title: 'Previous month', onclick: () => { S.cal.offset--; renderCalendar(); } }, svg(ICONS.chevL)),
+        el('button', { class: 'cal-title', onclick: () => { S.cal.offset = 0; S.cal.day = null; renderCalendar(); } }, view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })),
+        el('span', { class: 'inline' },
+          el('button', { class: 'icon-btn tiny', title: 'Next month', onclick: () => { S.cal.offset++; renderCalendar(); } }, svg(ICONS.chevR)),
+          el('button', { class: 'icon-btn tiny cal-fold', title: 'Hide the month', 'aria-label': 'Hide the month', onclick: fold }, svg(ICONS.chevR)))),
+    agendaOnly || folded ? null : el('div', { class: 'cal-grid' }, dow.map((x) => el('span', { class: 'cal-dow' }, x)), cells),
     el('div', { class: 'agenda' },
       !S.cfg.widgets.calendar.feeds.length ? el('div', { class: 'muted small' }, 'Add calendar feeds (iCal / .ics links) in Settings → Widgets.') : null,
       agenda.length ? agenda.map(([k, evs]) => el('div', { class: 'ag-day' },
@@ -777,7 +830,7 @@ function renderCalendar() {
           el('i', { class: 'ag-c', style: ev.color ? { background: ev.color } : null }),
           el('span', { class: 'ag-t' }, time(ev)), el('span', { class: 'ag-n' }, ev.title))) : el('div', { class: 'muted small' }, 'Nothing scheduled')))
         : (S.cfg.widgets.calendar.feeds.length && S.calendar ? el('div', { class: 'muted small' }, 'Nothing coming up.') : null),
-      (data.errors || []).map((e) => el('div', { class: 'err small' }, `${e.feed}: ${e.error}`))));
+      (data.errors || []).map((e) => el('div', { class: 'err small' }, `${e.feed}: ${e.error}`)))].filter(Boolean));
 }
 
 // ---- docker
