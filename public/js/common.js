@@ -237,6 +237,14 @@ export const isOffline = () => offline;
 export function registerApp() {
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
   navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+  // An alert arrived while this page is open: show it here too
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    const d = e.data || {};
+    if (d.type !== 'push' || document.hidden) return;
+    const bad = /down|fail|error|offline|not responding/i.test(`${d.title} ${d.body}`) && !/back up|recovered|resolved/i.test(d.title);
+    const go = d.url && new URL(d.url, location.origin).pathname !== location.pathname ? { label: 'Open', run: () => { location.href = d.url; } } : null;
+    toast(d.body ? `${d.title}: ${d.body}` : d.title, bad ? 'error' : 'info', 8000, go);
+  });
 }
 // Forget the offline copy (on log out, so a private page isn't left on the device)
 export async function clearOfflineCache() {

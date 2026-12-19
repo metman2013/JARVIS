@@ -66,14 +66,19 @@ self.addEventListener('message', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'Dashboard', body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Dashboard', {
-    body: d.body || '',
-    tag: d.tag || undefined,
-    renotify: !!d.tag,
-    icon: d.icon || '/app-icons/midnight-192.png',
-    badge: d.badge || undefined,
-    data: { url: d.url || '/' },
-  }));
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(d.title || 'Dashboard', {
+      body: d.body || '',
+      tag: d.tag || undefined,
+      renotify: !!d.tag,
+      icon: d.icon || '/app-icons/midnight-192.png',
+      badge: d.badge || undefined,
+      data: { url: d.url || '/' },
+    }),
+    // Also show it inside any open dashboard, in case the computer hides the browser's pop-ups
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => wins.forEach((w) =>
+      w.postMessage({ type: 'push', title: d.title || 'Dashboard', body: d.body || '', url: d.url || '/', level: d.level || '' }))),
+  ]));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
