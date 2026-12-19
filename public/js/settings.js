@@ -28,6 +28,7 @@ export const SETTINGS_INDEX = [
   ['widgets', 'Docker containers', 'docker containers widget running stopped'],
   ['widgets', 'Services', 'services monitor uptime kuma proxmox home assistant port ping tcp http'],
   ['widgets', 'Notices', 'notices webhook webhooks hook sonarr radarr watchtower grafana alertmanager discord slack ntfy gotify curl quiet hours'],
+  ['widgets', 'Amateur radio', 'ham amateur radio solar sunspots propagation band conditions hf vhf aurora sporadic e skip callsign utc ticker arrl news hamqsl n0nbh'],
   ['apps', 'Organize', 'sort a-z alphabetical missing icons store icons locally'],
   ['apps', 'Online status dots', 'status dots red green offline online check host overrides caddy'],
   ['apps', 'Docker containers', 'docker add containers labels all apps'],
@@ -273,6 +274,7 @@ function widgets() {
       side(w.stats)),
     servicesSection(w, side),
     noticesSection(w, side),
+    hamSection(w, side),
     section('Docker containers',
       S.info.docker ? null : el('p', { class: 'warn small' }, 'Docker socket is not mounted in the container — see README.'),
       toggle('Show container list', w.docker.enabled, reload((v) => (w.docker.enabled = v))),
@@ -425,6 +427,45 @@ function noticesSection(w, side) {
       select(Object.entries(HOOK_SOURCES).map(([k, v]) => [k, v[0]]), srcSel, (v) => { if (nameIn.value === HOOK_SOURCES[srcSel][0] || !nameIn.value.trim()) nameIn.value = HOOK_SOURCES[v][0]; srcSel = v; }),
       nameIn,
       el('button', { class: 'btn small primary', onclick: (e) => add(e.currentTarget) }, svg(ICONS.plus), 'Add webhook')));
+}
+
+// ------------------------------------------------------------------ Amateur radio
+const HAM_HF = [['80m-40m', '80m-40m'], ['30m-20m', '30m-20m'], ['17m-15m', '17m-15m'], ['12m-10m', '12m-10m']];
+const HAM_ES = [['6m', '6m Es EU'], ['4m', '4m Es EU'], ['2m_na', '2m Es NA'], ['2m_eu', '2m Es EU'], ['aurora', 'Aurora']];
+function hamSection(w, side) {
+  if (!w.ham) w.ham = { enabled: false };
+  const h = w.ham;
+  const apply = (fn, refetch) => (v) => { fn(v); save(); render(); if (refetch) reloadWidgets(); };
+  const checks = (list, key) => el('div', { class: 'ham-checks' }, list.map(([k, label]) => el('label', { class: 'ham-chk' },
+    el('input', { type: 'checkbox', checked: (h[key] || []).includes(k), onchange: (e) => { const s = new Set(h[key] || []); e.target.checked ? s.add(k) : s.delete(k); h[key] = list.map(([x]) => x).filter((x) => s.has(x)); save(); render(); } }),
+    el('span', {}, label))));
+  const body = el('div', { class: h.enabled ? '' : 'ham-off' },
+    field('Callsign', el('input', { value: h.callsign || '', placeholder: 'e.g. KD2YFY', maxlength: 12, autocapitalize: 'characters', style: { textTransform: 'uppercase' }, onchange: (e) => { h.callsign = e.target.value.trim().toUpperCase(); save(); render(); } }), 'Shown on the ticker and the panel, next to the UTC clock.'),
+    el('h4', { class: 'sub-h' }, 'Ticker bar'),
+    toggle('Scrolling solar & band-conditions ticker under the header', h.ticker !== false, apply((v) => (h.ticker = v))),
+    field('Ticker speed', select([['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']], h.tickerSpeed || 'normal', apply((v) => (h.tickerSpeed = v)))),
+    el('h4', { class: 'sub-h' }, 'Amateur radio panel'),
+    toggle('Show the Amateur Radio panel', h.panel !== false, apply((v) => (h.panel = v), true), 'UTC clock, solar numbers, an HF band table, VHF outlook and news. On phones it gets its own Radio tab.'),
+    el('div', { class: 'grid2' },
+      field('Title', el('input', { value: h.title || 'Amateur Radio', onchange: (e) => { h.title = e.target.value; save(); render(); } })),
+      side(h)),
+    toggle('Mention band conditions in the briefing', h.briefing !== false, apply((v) => (h.briefing = v))),
+    el('h4', { class: 'sub-h' }, 'What to show'),
+    toggle('Solar numbers: SFI, sunspots, A/K, X-ray, solar wind, Bz, geomag, noise', h.solar !== false, apply((v) => (h.solar = v))),
+    field('HF bands (day / night)', checks(HAM_HF, 'hf')),
+    toggle('VHF outlook: aurora, 6m F2, sporadic-E season', h.vhf !== false, apply((v) => (h.vhf = v), true), 'Uses your weather location to tell day from night.'),
+    field('VHF openings', checks(HAM_ES, 'es')),
+    el('h4', { class: 'sub-h' }, 'Ham news'),
+    toggle('Show ham radio news headlines', !!h.news, apply((v) => (h.news = v), true)),
+    toggle('Also scroll the headlines on the ticker bar', h.newsTicker !== false, apply((v) => (h.newsTicker = v))),
+    field('News feeds', el('textarea', { rows: 4, spellcheck: 'false', placeholder: 'ARRL | https://www.arrl.org/arrl.rss', onchange: (e) => { h.feeds = e.target.value; save(); reloadWidgets(); } }, h.feeds || ''),
+      'One per line: “Name | address”, or just an address. A website’s homepage works too if it has a feed.'),
+    field('Headlines per feed', select([[3, '3'], [5, '5'], [8, '8'], [10, '10']], h.newsItems || 5, apply((v) => (h.newsItems = +v), true))),
+    el('p', { class: 'muted small' }, 'Solar and band data: N0NBH (hamqsl.com) through the KD2YFY.net cache, updated every 15 minutes; aurora and Kp forecast from NOAA SWPC.'));
+  return section('Amateur radio',
+    el('p', { class: 'muted small' }, 'Band conditions for the shack, like Ham Radio Banner: a scrolling solar ticker across the top, and an optional panel with the details.'),
+    toggle('Turn on the amateur radio section', !!h.enabled, (v) => { h.enabled = v; body.classList.toggle('ham-off', !v); save(); render(); reloadWidgets(); }),
+    body);
 }
 
 function editService(orig, onSave) {

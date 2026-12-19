@@ -16,6 +16,7 @@ const { request, cached, isOverridden } = require('./net');
 const monitors = require('./monitors');
 const push = require('./push');
 const notices = require('./notices');
+const ham = require('./ham');
 const outbound = require('./outbound');
 const pkg = require('../package.json');
 
@@ -242,6 +243,12 @@ app.get('/api/u/:slug/station', loadUser, requireView, wrap(async (req, res) => 
   const st = req.user.widgets.weather.station || {};
   if (!st.enabled) return res.json({ enabled: false });
   try { res.json({ enabled: true, ...(await weather.ambient(st)) }); } catch (e) { res.json({ enabled: true, error: e.message }); }
+}));
+app.get('/api/u/:slug/ham', loadUser, requireView, wrap(async (req, res) => {
+  const h = req.user.widgets.ham || {};
+  if (!h.enabled) return res.json({ enabled: false });
+  const wx = req.user.widgets.weather || {};
+  res.json({ enabled: true, ...(await ham.report(h, wx.lat, wx.lon)) });
 }));
 app.get('/api/geocode', wrap(async (req, res) => res.json(await weather.geocode(String(req.query.q || '').slice(0, 100)))));
 

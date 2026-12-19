@@ -58,6 +58,12 @@ function defaultConfig(slug, name, theme) {
       docker: { enabled: jarvis, side: 'right', public: false, hideStopped: false },
       services: { enabled: false, side: 'left', title: 'Services', items: [] },
       notices: { enabled: false, side: 'right', title: 'Notices', quiet: { enabled: false, from: '22:00', to: '07:00' } },
+      ham: {
+        enabled: false, callsign: '', ticker: true, tickerSpeed: 'normal', panel: true, side: 'right', title: 'Amateur Radio',
+        solar: true, hf: ['80m-40m', '30m-20m', '17m-15m', '12m-10m'], vhf: true, es: ['6m', '4m', '2m_na', '2m_eu', 'aurora'],
+        news: false, newsTicker: true, feeds: 'ARRL | https://www.arrl.org/arrl.rss\nNewsline | https://www.arnewsline.org\nDX-World | https://www.dx-world.net', newsItems: 5,
+        briefing: true,
+      },
     },
     items: [],
   };

@@ -167,6 +167,8 @@ export function render() {
   if (w.docker.enabled && (w.docker.public || S.me.canEdit)) place('docker', panel('docker', 'Containers', dockerBody()));
   if (w.services && w.services.enabled) place('services', panel('services', w.services.title || 'Services', el('div', { class: 'sv-body' }, loadingNode())));
   if (w.notices && w.notices.enabled) place('notices', panel('notices', w.notices.title || 'Notices', el('div', { class: 'nt-body' }, loadingNode())));
+  const hm = w.ham || {};
+  if (hm.enabled && hm.panel !== false) place('ham', panel('ham', hm.title || 'Amateur Radio', el('div', { class: 'hr-body' }, loadingNode())));
 
   const tabs = a.phoneLayout !== 'scroll';
   document.body.classList.toggle('phone-tabs', tabs && (left.length + right.length) > 0);
@@ -176,10 +178,10 @@ export function render() {
     right.length ? el('aside', { class: 'col col-right' }, right) : null);
 
   const shown = [...left, ...right].map((n) => n.id.replace(/^w-/, ''));
-  $('#app').replaceChildren(topbar(), layout, statusbar(), tabs ? phoneNav(shown) : null);
+  $('#app').replaceChildren(topbar(), hamTickerBar(), layout, statusbar(), tabs ? phoneNav(shown) : null);
   setView(validView(sessionStorage.getItem(`view:${slug}`)), false);
   renderApps();
-  renderWeather(); renderStats(); renderCalendar(); renderDocker(); renderNotices(); applyStatus(); tickClock();
+  renderWeather(); renderStats(); renderCalendar(); renderDocker(); renderNotices(); renderHam(); applyStatus(); tickClock();
 }
 
 function topbar() {
@@ -381,6 +383,8 @@ function hero() {
 function tickClock() {
   const a = S.cfg.appearance, now = new Date();
   const h24 = now.getHours();
+  const utc = `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}`;
+  $$('.ham-utc').forEach((n) => { if (n.textContent !== utc) n.textContent = utc; });
   const hm = $('.clock .hm');
   if (!hm) return;
   const h = a.clock24 ? String(h24).padStart(2, '0') : String(h24 % 12 || 12);
@@ -468,6 +472,10 @@ function renderBriefing() {
   const open = openNotices();
   if (open.length) sentences.push(v.notices(open.length, open.slice(0, 2).map((n) => n.title).join('; ') + (open.length > 2 ? ` and ${open.length - 2} more` : '')));
 
+  // Band conditions (amateur radio)
+  const hb = hamBriefing();
+  if (hb) sentences.push(hb);
+
   const text = sentences.join(' ');
   if (box.textContent === text) return;
   box.textContent = text;
@@ -476,7 +484,7 @@ function renderBriefing() {
 }
 
 // ------------------------------------------------------------------ panels
-const WIDGET_SECTION = { weather: 'Weather', calendar: 'Calendar', stats: 'Server stats', docker: 'Docker containers', services: 'Services', notices: 'Notices' };
+const WIDGET_SECTION = { weather: 'Weather', calendar: 'Calendar', stats: 'Server stats', docker: 'Docker containers', services: 'Services', notices: 'Notices', ham: 'Amateur radio' };
 function panel(key, title, body) {
   return el('section', { class: `panel widget widget-${key}`, id: `w-${key}` },
     el('header', { class: 'panel-h' }, el('span', { class: 'panel-t' }, title), el('span', { class: 'panel-x' }),
@@ -818,10 +826,135 @@ function showNotice(id) {
   }, 400);
 }
 
+// ---- amateur radio: solar & band conditions ticker + panel (from Ham Radio Banner)
+const HAM_SPEED = { slow: 35, normal: 60, fast: 100 }; // pixels per second
+const HF_LABELS = { '80m-40m': '80m-40m', '30m-20m': '30m-20m', '17m-15m': '17m-15m', '12m-10m': '12m-10m' };
+export async function loadHam() {
+  const h = S.cfg.widgets.ham;
+  if (!h || !h.enabled) { S.ham = null; return; }
+  try { S.ham = await api('GET', `/api/u/${slug}/ham`); } catch (e) { S.ham = { error: e.message }; }
+  renderHam();
+  renderBriefing();
+}
+const hamOn = () => { const h = S.cfg.widgets.ham; return h && h.enabled; };
+const showTicker = (h) => h.enabled && (h.ticker !== false || (h.news && h.newsTicker !== false));
+function hamTickerBar() {
+  const h = S.cfg.widgets.ham || {};
+  if (!showTicker(h)) return null;
+  return el('div', { class: 'ham-ticker', id: 'ham-ticker' },
+    el('div', { class: 'ht-id' },
+      h.callsign ? el('span', { class: 'ht-call' }, h.callsign.toUpperCase()) : null,
+      el('span', { class: 'ht-utc-l' }, 'UTC'), el('span', { class: 'ham-utc ht-utc' }, '--:--')),
+    el('div', { class: 'ht-lines' }));
+}
+const seg = (text, cls = '') => el('span', { class: `hs ${cls}` }, text);
+const rated = (r) => `hr-${r || 'plain'}`;
+// The propagation ticker as groups of coloured pieces, showing only what's chosen (same order as the banner)
+function solarGroups(d, h) {
+  const r = d.solar, groups = [];
+  if (!r) return groups;
+  if (h.solar !== false) r.solar.forEach((x) => groups.push([seg(x.label, 'hs-l'), seg(x.value, rated(x.rating))]));
+  const hf = r.hf.filter((b) => (h.hf || []).includes(b.key));
+  if (hf.length) groups.push([seg('HF day/night', 'hs-l hs-head'), ...hf.flatMap((b) => [seg(HF_LABELS[b.key] || b.key, 'hs-l'), seg(b.day.value, rated(b.day.rating)), seg('/', 'hr-dim hs-sl'), seg(b.night.value, rated(b.night.rating))])]);
+  if (h.vhf !== false && d.vhf) groups.push([seg('VHF', 'hs-l hs-head'), seg(d.vhf.text, rated(d.vhf.rating)), d.vhf.detail ? seg(`(${d.vhf.detail})`, 'hr-dim') : null]);
+  const es = (h.es || []).map((k) => r.es[k]).filter(Boolean);
+  if (es.length) groups.push([seg('Es', 'hs-l hs-head'), ...es.flatMap((x) => [seg(x.label, 'hs-l'), seg(x.value, rated(x.rating))])]);
+  return groups;
+}
+function marquee(cls, lead, items, speed) {
+  const track = el('div', { class: 'ht-track' });
+  const run = el('div', { class: 'ht-run' }, items);
+  track.append(run, run.cloneNode(true));
+  track.lastChild.setAttribute('aria-hidden', 'true');
+  const line = el('div', { class: `ht-line ${cls}` }, lead, el('div', { class: 'ht-view' }, track));
+  requestAnimationFrame(() => { const w = run.offsetWidth; if (w) track.style.animationDuration = `${Math.max(20, w / speed)}s`; });
+  return line;
+}
+function renderHamTicker() {
+  const box = $('#ham-ticker .ht-lines');
+  if (!box) return;
+  const h = S.cfg.widgets.ham, d = S.ham;
+  const speed = HAM_SPEED[h.tickerSpeed] || HAM_SPEED.normal;
+  const lines = [];
+  if (!d) lines.push(el('div', { class: 'ht-line muted small' }, 'Loading band conditions…'));
+  else if (d.error && !d.solar) { if (h.ticker !== false) lines.push(el('div', { class: 'ht-line hr-poor small' }, d.error)); }
+  else {
+    if (h.ticker !== false) {
+      const groups = solarGroups(d, h);
+      const items = [];
+      groups.forEach((g) => items.push(el('span', { class: 'hg' }, g), seg('|', 'hs-sep')));
+      if (d.solar.updated) items.push(seg(`Updated ${d.solar.updated} · N0NBH hamqsl.com`, 'hr-dim'), seg('|', 'hs-sep'));
+      if (groups.length) lines.push(marquee('ht-solar', el('span', { class: 'ht-lead' }, '☀ ', el('b', {}, 'SOLAR')), items, speed));
+    }
+    if (h.news && h.newsTicker !== false && d.news && d.news.headlines.length) {
+      const items = [];
+      d.news.headlines.forEach((n) => items.push(el('span', { class: 'hn' }, seg(n.source, 'hn-src'), seg('▸', 'hn-arrow'),
+        n.link ? el('a', { class: 'hs hn-t', href: n.link, target: '_blank', rel: 'noopener noreferrer' }, n.title) : seg(n.title, 'hn-t')), seg('•', 'hs-sep')));
+      lines.push(marquee('ht-news', el('span', { class: 'ht-lead' }, '📰 ', el('b', {}, 'NEWS')), items, speed * 0.9));
+    }
+  }
+  box.replaceChildren(...lines);
+  tickClock();
+}
+function renderHam() {
+  if (!hamOn()) return;
+  renderHamTicker();
+  const box = $('#w-ham .hr-body');
+  if (!box) return;
+  const h = S.cfg.widgets.ham, d = S.ham;
+  $('#w-ham .panel-x').textContent = h.callsign ? h.callsign.toUpperCase() : '';
+  if (!d) { box.replaceChildren(loadingNode()); loadHam(); return; }
+  const parts = [];
+  parts.push(el('div', { class: 'hr-clock' }, el('span', { class: 'muted small' }, 'UTC'), el('span', { class: 'ham-utc hr-utc' }, '--:--'),
+    d.solar && d.vhf && /aurora/.test(d.vhf.rating) ? el('span', { class: `hr-flag ${rated(d.vhf.rating)}` }, d.vhf.rating === 'aurora' ? 'AURORA' : 'AURORA WATCH') : null));
+  if (d.error && !d.solar) parts.push(el('div', { class: 'err small pad' }, d.error));
+  const r = d.solar;
+  if (r) {
+    if (h.solar !== false) parts.push(el('div', { class: 'hr-grid' }, r.solar.map((x) => el('div', { class: 'hr-cell', title: x.label },
+      el('span', { class: 'hr-k' }, x.label), el('span', { class: `hr-v ${rated(x.rating)}` }, x.value)))));
+    const hf = r.hf.filter((b) => (h.hf || []).includes(b.key));
+    if (hf.length) {
+      const hour = new Date().getHours(), isDay = hour >= 6 && hour < 18;
+      parts.push(el('table', { class: 'hr-bands' },
+        el('thead', {}, el('tr', {}, el('th', {}, 'HF band'), el('th', { class: isDay ? 'now' : '' }, 'Day'), el('th', { class: isDay ? '' : 'now' }, 'Night'))),
+        el('tbody', {}, hf.map((b) => el('tr', {}, el('td', {}, HF_LABELS[b.key] || b.key),
+          el('td', {}, el('span', { class: `hr-pill ${rated(b.day.rating)}` }, b.day.value)),
+          el('td', {}, el('span', { class: `hr-pill ${rated(b.night.rating)}` }, b.night.value)))))));
+    }
+    if (h.vhf !== false && d.vhf) parts.push(el('div', { class: 'hr-vhf' }, el('span', { class: 'hr-k' }, 'VHF'),
+      el('div', {}, el('div', { class: rated(d.vhf.rating) }, d.vhf.text), d.vhf.detail ? el('div', { class: 'muted small' }, d.vhf.detail) : null)));
+    const es = (h.es || []).map((k) => r.es[k]).filter(Boolean);
+    if (es.length) parts.push(el('div', { class: 'hr-es' }, es.map((x) => el('span', { class: 'hr-es-i' }, el('span', { class: 'hr-k' }, x.label), el('span', { class: rated(x.rating) }, x.value)))));
+  }
+  if (h.news && d.news) {
+    if (d.news.headlines.length) parts.push(el('div', { class: 'hr-news' }, el('div', { class: 'hr-k' }, 'Ham news'),
+      d.news.headlines.slice(0, 8).map((n) => el('a', { class: 'hr-n', href: n.link || '#', target: '_blank', rel: 'noopener noreferrer', onclick: n.link ? null : (e) => e.preventDefault() },
+        el('span', { class: 'hn-src' }, n.source), el('span', {}, n.title)))));
+    if (d.news.errors.length) parts.push(el('div', { class: 'muted small' }, d.news.errors.join(' · ')));
+  }
+  if (r && r.updated) parts.push(el('div', { class: 'muted small hr-upd' }, `Updated ${r.updated} · data N0NBH hamqsl.com, NOAA SWPC`));
+  box.replaceChildren(...parts);
+  tickClock();
+}
+// One sentence for the briefing: solar flux, K and which HF bands are good right now
+function hamBriefing() {
+  const h = S.cfg.widgets.ham;
+  if (!h || !h.enabled || h.briefing === false || !S.ham || !S.ham.solar) return '';
+  const r = S.ham.solar, hour = new Date().getHours(), isDay = hour >= 6 && hour < 18;
+  const good = r.hf.filter((b) => b[isDay ? 'day' : 'night'].rating === 'good').map((b) => b.key);
+  const storm = r.solar.find((x) => x.label === 'Geomag' && x.rating === 'poor');
+  let s = `Solar flux ${r.sfi != null ? Math.trunc(r.sfi) : '?'}, K ${r.kIndex != null ? Math.trunc(r.kIndex) : '?'}`;
+  if (storm) s += `: geomagnetic ${storm.value.toLowerCase()}, HF is degraded`;
+  else s += good.length ? `: ${good.join(', ')} ${good.length > 1 ? 'are' : 'is'} good ${isDay ? 'today' : 'tonight'}` : ': HF bands are poor';
+  const v = S.ham.vhf;
+  if (v && /aurora/.test(v.rating)) s += `. ${v.text.split(' - ')[0].toLowerCase().replace(/^./, (c) => c.toUpperCase())} on VHF`;
+  return s + '.';
+}
+
 // ---- phone tab bar: Home (clock, briefing, apps) + one tab per widget
 const VIEWS = [
   ['weather', 'Weather', 'cloud'], ['calendar', 'Calendar', 'calendar'], ['services', 'Services', 'pulse'],
-  ['notices', 'Notices', 'bell'], ['stats', 'System', 'cpu'], ['docker', 'Docker', 'box'],
+  ['notices', 'Notices', 'bell'], ['ham', 'Radio', 'antenna'], ['stats', 'System', 'cpu'], ['docker', 'Docker', 'box'],
 ];
 const validView = (v) => (v && v !== 'home' && $(`#w-${v}`) ? v : 'home');
 function phoneNav(shown) {
@@ -891,7 +1024,7 @@ function updateNavBadges() {
 })();
 async function refreshAll() {
   S.station = null;
-  await Promise.allSettled([loadWeather(), loadStation(), loadCalendar(), loadStats(), loadDocker(), loadServices(true), loadStatus(true), loadNotices()]);
+  await Promise.allSettled([loadWeather(), loadStation(), loadCalendar(), loadStats(), loadDocker(), loadServices(true), loadStatus(true), loadNotices(), loadHam()]);
   toast('Updated', 'ok');
 }
 
@@ -1553,9 +1686,10 @@ function startTimers() {
   every(60e3, () => loadServices());
   every(60e3, loadStatus);
   every(30e3, loadNotices);
+  every(15 * 60e3, loadHam);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadStatus(); loadStats(); loadServices(); loadNotices(); } });
 }
-export function reloadWidgets() { S.station = null; loadStation(); loadWeather(); loadCalendar(); loadStats(); loadDocker(); loadStatus(); loadServices(); loadNotices(); }
+export function reloadWidgets() { S.station = null; loadStation(); loadWeather(); loadCalendar(); loadStats(); loadDocker(); loadStatus(); loadServices(); loadNotices(); loadHam(); }
 
 function bootSequence() {
   if (S.cfg.theme !== 'jarvis' || sessionStorage.getItem('booted-' + slug)) return;
