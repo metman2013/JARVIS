@@ -409,7 +409,7 @@ function tickClock() {
   $('.clock .date').textContent = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   const g = $('.greeting');
   if (g) {
-    const part = h24 < 5 ? 'Good evening' : h24 < 12 ? 'Good morning' : h24 < 17 ? 'Good afternoon' : 'Good evening';
+    const part = h24 < 4 ? 'Good evening' : h24 < 12 ? 'Good morning' : h24 < 17 ? 'Good afternoon' : 'Good evening';
     const name = a.greetingName ? `, ${a.greetingName}` : '';
     g.textContent = `${part}${name}.`;
   }
