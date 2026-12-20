@@ -1,0 +1,50 @@
+/* ===== Moonlit Garden — Blossom after dark: night flowers, stars & a sleepy cat ===== */
+.theme-moonlit {
+  --bg: #1d1430; --bg-2: #2a1b3f;
+  --panel: rgba(46, 31, 66, .7); --panel-border: rgba(240, 139, 176, .22); --panel-blur: 14px;
+  --text: #f3e6f5; --muted: #b59cc0; --accent: #f08bb0; --accent-2: #b9a3ff; --on-accent: #2a1230;
+  --accent-rgb: 240 139 176; --accent-2-rgb: 185 163 255;
+  --good: #7fd8b0; --bad: #ff7a92; --warn: #ffc27a;
+  --radius: 26px; --tile-radius: 28%; --tile-bg: rgba(255, 255, 255, .07); --tile-shadow: 0 8px 22px rgba(0, 0, 0, .35);
+  --font: 'Quicksand', 'Inter', system-ui, sans-serif; --font-display: 'Quicksand', sans-serif; --font-clock: 'Quicksand', sans-serif;
+  --input-bg: rgba(255, 255, 255, .06); --input-border: rgba(240, 139, 176, .25);
+  font-weight: 500;
+}
+.theme-moonlit { background:
+  radial-gradient(circle at 82% 12%, rgba(255, 244, 214, .22) 0 34px, rgba(255, 244, 214, .06) 35px 90px, transparent 91px),
+  url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cg fill='%23fff'%3E%3Ccircle cx='20' cy='30' r='1.2' opacity='.7'/%3E%3Ccircle cx='140' cy='18' r='.9' opacity='.5'/%3E%3Ccircle cx='90' cy='80' r='1.4' opacity='.8'/%3E%3Ccircle cx='190' cy='110' r='1' opacity='.6'/%3E%3Ccircle cx='40' cy='160' r='.8' opacity='.5'/%3E%3Ccircle cx='170' cy='190' r='1.3' opacity='.7'/%3E%3Ccircle cx='110' cy='150' r='.7' opacity='.4'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 220px 220px,
+  linear-gradient(170deg, #1a1030 0%, #2a1b3f 55%, #3a2147 100%); background-attachment: fixed; }
+/* night flowers in the corners, drifting fireflies */
+.theme-moonlit .decor span { display: block; }
+.theme-moonlit .decor .d1, .theme-moonlit .decor .d2 { width: 240px; height: 240px; opacity: .55; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cpath d='M0 60 Q60 70 90 120 M0 110 Q50 110 70 170 M30 0 Q60 50 120 70' stroke='%235f8f78' stroke-width='3' fill='none'/%3E%3Cg transform='translate(92 122)'%3E%3Cg fill='%23f08bb0'%3E%3Ccircle cy='-9' r='8'/%3E%3Ccircle cx='8.5' cy='-3' r='8'/%3E%3Ccircle cx='5.3' cy='7.3' r='8'/%3E%3Ccircle cx='-5.3' cy='7.3' r='8'/%3E%3Ccircle cx='-8.5' cy='-3' r='8'/%3E%3C/g%3E%3Ccircle r='4.5' fill='%23ffe9a8'/%3E%3C/g%3E%3Cg transform='translate(122 70) scale(.7)'%3E%3Cg fill='%23b9a3ff'%3E%3Ccircle cy='-9' r='8'/%3E%3Ccircle cx='8.5' cy='-3' r='8'/%3E%3Ccircle cx='5.3' cy='7.3' r='8'/%3E%3Ccircle cx='-5.3' cy='7.3' r='8'/%3E%3Ccircle cx='-8.5' cy='-3' r='8'/%3E%3C/g%3E%3Ccircle r='4.5' fill='%23fff3c4'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat; }
+.theme-moonlit .decor .d1 { left: -40px; top: -40px; }
+.theme-moonlit .decor .d2 { right: -40px; bottom: -40px; transform: rotate(180deg); }
+.theme-moonlit .decor .d3, .theme-moonlit .decor .d4, .theme-moonlit .decor .d5 { width: 6px; height: 6px; border-radius: 50%; background: #fff3b0; box-shadow: 0 0 12px 4px rgba(255, 236, 150, .55); animation: ml-float 14s ease-in-out infinite; }
+.theme-moonlit .decor .d3 { left: 18%; top: 70%; } .theme-moonlit .decor .d4 { left: 64%; top: 82%; animation-delay: -5s; animation-duration: 18s; } .theme-moonlit .decor .d5 { left: 86%; top: 40%; animation-delay: -9s; animation-duration: 16s; }
+@keyframes ml-float { 0%, 100% { transform: translate(0, 0); opacity: .2; } 25% { opacity: 1; } 50% { transform: translate(40px, -60px); opacity: .5; } 75% { opacity: .9; } }
+
+.theme-moonlit .brand-title { font-family: 'Pacifico', cursive; font-weight: 400; font-size: 30px; color: var(--accent); letter-spacing: 0; text-shadow: 0 0 14px rgba(240, 139, 176, .45); }
+.theme-moonlit .icon-btn { border-radius: 50%; color: var(--accent); }
+.theme-moonlit .btn { border-radius: 999px; }
+.theme-moonlit .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border: 0; color: var(--on-accent); }
+.theme-moonlit .panel-t { color: var(--accent); text-transform: none; letter-spacing: .02em; font-size: 16px; }
+.theme-moonlit .panel-t::before { content: '☾ '; color: var(--accent-2); }
+
+/* the cat, asleep under the moon (eyes stay closed, tail sways slowly) */
+.theme-moonlit .hero { padding-top: 70px; }
+.theme-moonlit .hero-art { place-items: start center; z-index: 2; }
+.theme-moonlit .hero-art .hero-cat { display: block; width: 150px; height: 90px; color: #4b3a63; margin-top: -12px; overflow: visible; filter: drop-shadow(0 0 10px rgba(185, 163, 255, .35)); }
+.theme-moonlit .hero-cat .tail { transform-origin: 112px 70px; animation: ml-tail 6s ease-in-out infinite; }
+@keyframes ml-tail { 50% { transform: rotate(9deg); } }
+.theme-moonlit .clock { background: rgba(46, 31, 66, .62); border: 1px solid rgba(240, 139, 176, .25); border-radius: 30px; padding: 16px 36px 14px; box-shadow: 0 12px 30px rgba(0, 0, 0, .35); backdrop-filter: blur(10px); }
+.theme-moonlit .time { font-weight: 600; font-size: clamp(44px, 6vw, 72px); }
+.theme-moonlit .time .ampm, .theme-moonlit .date { color: var(--accent); }
+.theme-moonlit .greeting { font-family: 'Pacifico', cursive; color: var(--accent-2); font-size: 22px; margin-top: 14px; }
+.theme-moonlit .tile-icon > .letter, .theme-moonlit .mini .letter { color: var(--accent); }
+.theme-moonlit .cal-d { border-radius: 50%; }
+.theme-moonlit .cal-d.today { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--on-accent); }
+.theme-moonlit .ag-date::before { content: '🐾 '; font-size: 11px; }
+.theme-moonlit .sb-status:not(:empty)::before { content: '🐈‍⬛ '; }
+.theme-moonlit .modal, .theme-moonlit .drawer, .theme-moonlit .search-results, .theme-moonlit .profile-menu { background: #2a1d3d; }
+.theme-moonlit .briefing { background: rgba(46, 31, 66, .55); border: 1px solid rgba(240, 139, 176, .2); border-radius: 22px; padding: 10px 20px; width: fit-content; }
+@media (prefers-reduced-motion: reduce) { .theme-moonlit .decor span, .theme-moonlit .hero-cat * { animation: none !important; } }

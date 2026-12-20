@@ -19,6 +19,7 @@ const notices = require('./notices');
 const ham = require('./ham');
 const outbound = require('./outbound');
 const assistant = require('./assistant');
+const themes = require('./themes');
 const pkg = require('../package.json');
 
 const PORT = +process.env.PORT || 80;
@@ -98,6 +99,7 @@ app.get('/api/info', (req, res) => {
     version: pkg.version,
     build: BUILD,
     themes: themeList(),
+    savedThemes: themes.all(),
     docker: docker.available(),
     hostIp: HOST_IP,
     adminConfigured: auth.adminConfigured(),
@@ -165,6 +167,13 @@ app.get('/api/u/:slug/me', loadUser, (req, res) => {
     aiKey: assistant.keySet(),
   });
 });
+// ---------- saved themes (shared by all pages)
+app.get('/api/saved-themes', (req, res) => res.json(themes.all()));
+app.post('/api/saved-themes', requireAnyEditor, (req, res) => {
+  try { res.json(themes.add(req.body || {}, '', (t) => themeList().includes(t))); } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+});
+app.delete('/api/saved-themes/:id', requireAnyEditor, (req, res) => res.json({ ok: themes.remove(req.params.id) }));
+
 app.get('/api/u/:slug', loadUser, requireView, (req, res) => res.json(forViewer(req, req.user)));
 
 const ALLOWED_KEYS = ['name', 'theme', 'private', 'appearance', 'widgets', 'items'];
@@ -177,6 +186,10 @@ app.put('/api/u/:slug', loadUser, requireEdit, (req, res) => {
   const oldSt = req.user.widgets.weather.station || {}, newSt = next.widgets && next.widgets.weather && next.widgets.weather.station;
   if (newSt) for (const k of ['apiKey', 'appKey']) if (newSt[k] === '•') newSt[k] = oldSt[k] || '';
   keepSecrets(next.widgets && next.widgets.services && next.widgets.services.items, req.user);
+  if (next.appearance && typeof next.appearance === 'object') {
+    next.appearance.themeCustom = themes.cleanCustom(next.appearance.themeCustom);
+    next.appearance.autoTheme = themes.cleanAuto(next.appearance.autoTheme);
+  }
   next.slug = req.user.slug;
   next.passwordHash = req.user.passwordHash;
   next.updatedAt = new Date().toISOString();
@@ -663,7 +676,7 @@ const sendPage = (file) => (req, res) => {
 
 // ---------- installable app (PWA): one installable app per page
 const APP_COLORS = { jarvis: ['#03121c', '#03121c'], floral: ['#fff0f5', '#fff0f5'], midnight: ['#0d1020', '#0d1020'], daylight: ['#f4f7fb', '#f4f7fb'] };
-const appTheme = (u) => (APP_COLORS[u.theme] ? u.theme : 'midnight');
+const appTheme = (u) => (APP_COLORS[u.theme] ? u.theme : u.theme === 'moonlit' ? 'floral' : 'midnight'); // newer themes borrow an icon set
 const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 app.get('/:slug/manifest.webmanifest', (req, res) => {
   const u = store.getUser(req.params.slug);

@@ -1,0 +1,39 @@
+/* ===== Holiday — falling snow, twinkling lights, red & gold ===== */
+.theme-festive {
+  --bg: #0f2a1c; --bg-2: #173826;
+  --panel: rgba(16, 44, 30, .72); --panel-border: rgba(244, 211, 94, .25); --panel-blur: 10px;
+  --text: #fff8ec; --muted: #c3cfb4; --accent: #e63946; --accent-2: #f4d35e; --on-accent: #fff;
+  --accent-rgb: 230 57 70; --accent-2-rgb: 244 211 94;
+  --good: #7ddc8e; --bad: #ff6b6b; --warn: #f4d35e;
+  --radius: 18px; --tile-radius: 24%; --tile-bg: rgba(255, 255, 255, .07); --tile-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  --font: 'Nunito', 'Inter', system-ui, sans-serif; --font-display: 'Mountains of Christmas', 'Lora', serif; --font-clock: 'Lora', Georgia, serif;
+  --input-bg: rgba(255, 255, 255, .06); --input-border: rgba(244, 211, 94, .3);
+}
+.theme-festive { background:
+  radial-gradient(ellipse 70% 40% at 50% 0%, rgba(244, 211, 94, .12), transparent 70%),
+  linear-gradient(180deg, #102b1d 0%, #0b2216 60%, #071a10 100%); background-attachment: fixed; }
+/* snow: two layers of flakes drifting down, plus a string of lights along the top */
+.theme-festive .decor span { display: block; }
+.theme-festive .decor .d1, .theme-festive .decor .d2 { inset: -100% 0 0 0; height: 200%;
+  background-image: radial-gradient(2.5px 2.5px at 20px 30px, #fff, transparent), radial-gradient(2px 2px at 90px 140px, #fff, transparent), radial-gradient(3px 3px at 160px 60px, #fff, transparent), radial-gradient(2px 2px at 220px 200px, #fff, transparent), radial-gradient(2.5px 2.5px at 50px 230px, #fff, transparent);
+  background-size: 260px 260px; opacity: .7; animation: fs-snow 26s linear infinite; }
+.theme-festive .decor .d2 { background-size: 180px 180px; opacity: .4; animation-duration: 40s; filter: blur(1px); }
+@keyframes fs-snow { to { transform: translateY(50%) translateX(40px); } }
+.theme-festive .decor .d3 { left: 0; right: 0; top: 0; height: 26px; z-index: 3;
+  background: radial-gradient(circle at 15px 16px, #e63946 0 5px, transparent 6px) 0 0 / 120px 26px, radial-gradient(circle at 45px 18px, #f4d35e 0 5px, transparent 6px) 0 0 / 120px 26px, radial-gradient(circle at 75px 16px, #4cc9f0 0 5px, transparent 6px) 0 0 / 120px 26px, radial-gradient(circle at 105px 18px, #7ddc8e 0 5px, transparent 6px) 0 0 / 120px 26px,
+    radial-gradient(ellipse 70px 14px at 60px 0, transparent 12px, rgba(30, 50, 35, .9) 13px 14px, transparent 15px) 0 0 / 60px 26px;
+  animation: fs-twinkle 1.6s steps(2) infinite; }
+@keyframes fs-twinkle { 50% { filter: brightness(1.6) saturate(1.3); } }
+/* a little tree behind the clock */
+.theme-festive .hero-art::before { content: ''; width: 150px; height: 190px; opacity: .2; transform: translate(270px, 10px);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 190'%3E%3Cpath d='M75 10 L120 70 L100 70 L135 120 L110 120 L145 170 L5 170 L40 120 L15 120 L50 70 L30 70z' fill='%237ddc8e'/%3E%3Crect x='65' y='170' width='20' height='18' fill='%23a0522d'/%3E%3Cpath d='M75 0 l4 9 10 1 -8 6 3 10 -9 -6 -9 6 3 -10 -8 -6 10 -1z' fill='%23f4d35e'/%3E%3Cg fill='%23e63946'%3E%3Ccircle cx='60' cy='60' r='4'/%3E%3Ccircle cx='95' cy='100' r='4'/%3E%3Ccircle cx='50' cy='140' r='4'/%3E%3Ccircle cx='110' cy='150' r='4'/%3E%3C/g%3E%3Cg fill='%23f4d35e'%3E%3Ccircle cx='85' cy='75' r='3.5'/%3E%3Ccircle cx='60' cy='112' r='3.5'/%3E%3Ccircle cx='85' cy='145' r='3.5'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat; }
+.theme-festive .topbar { padding-top: 26px; }
+.theme-festive .brand-title { font-family: var(--font-display); color: var(--accent-2); font-size: 32px; letter-spacing: .02em; text-shadow: 0 2px 10px rgba(244, 211, 94, .35); }
+.theme-festive .time { font-weight: 500; }
+.theme-festive .greeting { font-family: var(--font-display); color: var(--accent-2); font-size: 26px; font-weight: 700; }
+.theme-festive .panel-t { color: var(--accent-2); }
+.theme-festive .panel-t::before { content: '❄ '; color: #cfe8ff; }
+.theme-festive .btn.primary { background: var(--accent); border: 0; }
+.theme-festive .modal, .theme-festive .drawer, .theme-festive .search-results, .theme-festive .profile-menu { background: #12301f; }
+@media (max-width: 720px) { .theme-festive .hero-art::before { display: none; } }
+@media (prefers-reduced-motion: reduce) { .theme-festive .decor span { animation: none !important; } }

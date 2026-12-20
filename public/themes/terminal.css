@@ -1,0 +1,37 @@
+/* ===== Retro Terminal — green phosphor CRT, scanlines & a blinking cursor ===== */
+.theme-terminal {
+  --bg: #020a04; --bg-2: #031208;
+  --panel: rgba(4, 20, 9, .82); --panel-border: rgba(51, 255, 102, .35); --panel-blur: 0px;
+  --text: #9dffb4; --muted: #3fa35a; --accent: #33ff66; --accent-2: #ffb000; --on-accent: #021006;
+  --accent-rgb: 51 255 102; --accent-2-rgb: 255 176 0;
+  --good: #33ff66; --bad: #ff4d4d; --warn: #ffb000;
+  --radius: 0px; --tile-radius: 0; --tile-bg: rgba(51, 255, 102, .06); --tile-shadow: none;
+  --font: 'VT323', 'Courier New', monospace; --font-display: 'VT323', monospace; --font-clock: 'VT323', monospace;
+  --input-bg: rgba(51, 255, 102, .04); --input-border: rgba(51, 255, 102, .4);
+  font-size: 19px; letter-spacing: .02em;
+}
+.theme-terminal { background: radial-gradient(ellipse at center, #062a10 0%, #020a04 75%); background-attachment: fixed; }
+.theme-terminal #app { text-shadow: 0 0 4px rgba(51, 255, 102, .55); }
+/* scanlines, flicker and a rolling bar */
+.theme-terminal .decor span { display: block; }
+.theme-terminal .decor .d1 { inset: 0; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .28) 0 1px, transparent 1px 3px); z-index: 3; }
+.theme-terminal .decor .d2 { left: 0; right: 0; height: 120px; top: -120px; background: linear-gradient(transparent, rgba(51, 255, 102, .06), transparent); animation: tm-roll 7s linear infinite; }
+.theme-terminal .decor .d3 { inset: 0; background: radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, .55)); animation: tm-flicker 4s steps(2) infinite; }
+@keyframes tm-roll { to { transform: translateY(calc(100vh + 120px)); } }
+@keyframes tm-flicker { 50% { opacity: .92; } }
+.theme-terminal .brand-title { font-size: 30px; color: var(--accent); letter-spacing: .1em; }
+.theme-terminal .brand-title::before { content: '> '; }
+.theme-terminal .time { font-weight: 400; font-size: clamp(64px, 9vw, 110px); color: var(--accent); }
+.theme-terminal .time::after { content: '_'; animation: tm-blink 1s steps(1) infinite; }
+@keyframes tm-blink { 50% { opacity: 0; } }
+.theme-terminal .date, .theme-terminal .greeting { text-transform: uppercase; }
+.theme-terminal .greeting::before { content: '$ echo "'; color: var(--muted); } .theme-terminal .greeting::after { content: '"'; color: var(--muted); }
+/* the bigger font needs room after the search icon */
+.theme-terminal .search input { padding-left: 44px; }
+.theme-terminal .panel { border-style: solid; box-shadow: none; }
+.theme-terminal .panel-t { color: var(--accent-2); }
+.theme-terminal .panel-t::before { content: '[ '; } .theme-terminal .panel-t::after { content: ' ]'; }
+.theme-terminal .btn, .theme-terminal .icon-btn, .theme-terminal input, .theme-terminal select, .theme-terminal textarea { border-radius: 0; }
+.theme-terminal .btn.primary { background: var(--accent); color: var(--on-accent); text-shadow: none; }
+.theme-terminal .modal, .theme-terminal .drawer, .theme-terminal .search-results, .theme-terminal .profile-menu { background: #031208; }
+@media (prefers-reduced-motion: reduce) { .theme-terminal .decor span, .theme-terminal .time::after { animation: none !important; } }

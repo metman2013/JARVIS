@@ -1,6 +1,7 @@
 import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo, popover, registerApp, isOffline, isInstalled, canInstall, installApp, clearOfflineCache } from './common.js';
 import { openSettings, searchSettings } from './settings.js';
 import { shouldRunWizard, runWizard } from './wizard.js';
+import { currentLook, customCss, barColor } from './themes.js';
 import { assistantOn, assistantName, openAssistant, refreshAssistant } from './assistant.js';
 
 const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean)[0] || '');
@@ -102,18 +103,36 @@ function loginScreen() {
 
 export function applyTheme(cfg) {
   const a = cfg.appearance || {};
-  $('#theme-css').href = `/themes/${encodeURIComponent(cfg.theme || 'midnight')}.css`;
-  document.body.className = `theme-${cfg.theme} tiles-${a.tileStyle || 'phone'}${S.editing ? ' editing' : ''}${a.showLabels === false ? ' no-labels' : ''}`;
+  const look = currentLook(cfg, S.info && S.info.savedThemes, sunTimes());
+  S.look = look;
+  const href = `/themes/${encodeURIComponent(look.theme || 'midnight')}.css`;
+  if ($('#theme-css').getAttribute('href') !== href) $('#theme-css').href = href;
+  document.body.className = `theme-${look.theme} tiles-${a.tileStyle || 'phone'}${S.editing ? ' editing' : ''}${a.showLabels === false ? ' no-labels' : ''}${look.night ? ' is-night' : ''}`;
+  $('#theme-vars').textContent = customCss(look.theme, look.custom);
   document.documentElement.style.setProperty('--icon', `${a.iconSize || 64}px`);
   document.documentElement.style.setProperty('--bg-dim', a.bgDim ?? 0.35);
   document.documentElement.style.setProperty('--bg-blur', `${a.bgBlur || 0}px`);
   $('#custom-css').textContent = a.customCss || '';
   document.title = a.title || cfg.name || 'Dashboard';
-  const tc = { jarvis: '#03121c', floral: '#fff0f5', midnight: '#0d1020', daylight: '#f4f7fb' }[cfg.theme];
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta && tc) meta.content = tc;
+  if (meta) meta.content = barColor(look);
   setBackground(cfg);
 }
+// Today's sunrise and sunset from the weather forecast, if it has loaded
+function sunTimes() {
+  const d = S.weather && S.weather.daily && S.weather.daily[0];
+  return d ? { sunrise: d.sunrise, sunset: d.sunset } : null;
+}
+// Day/night switching: look again every minute, when the weather arrives and when the device's dark mode changes
+let lookKey = '';
+export function checkLook() {
+  if (!S.cfg) return;
+  const l = currentLook(S.cfg, S.info && S.info.savedThemes, sunTimes());
+  const k = JSON.stringify(l);
+  if (k !== lookKey) { lookKey = k; if (S.look && JSON.stringify(S.look) !== k) applyTheme(S.cfg); }
+}
+setInterval(checkLook, 60 * 1000);
+if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', checkLook);
 
 let bgIndex = -1, bgLayer = 0, bgTimer = null;
 function setBackground(cfg) {
@@ -619,6 +638,7 @@ async function loadWeather() {
   if (w.lat == null || w.lon == null) { S.weather = { needsSetup: true }; return renderWeather(); }
   try { S.weather = await api('GET', `/api/weather?lat=${w.lat}&lon=${w.lon}&units=${w.units}`); } catch (e) { S.weather = { error: e.message }; }
   renderWeather();
+  checkLook();
 }
 async function loadStation() {
   const w = S.cfg.widgets.weather;

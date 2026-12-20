@@ -9,7 +9,7 @@ A self-hosted home dashboard to replace Heimdall. Each person gets their own pag
 - **Quick add**: paste a web address and the name, icon and type fill in by themselves. Running Docker containers that aren't on the page yet are suggested while you edit. A new page opens a short setup guide.
 - **Widgets**: clock with a greeting, weather (Open-Meteo, no API key), calendar (any iCal/.ics feed: Google, iCloud, Outlook, Nextcloud; recurring events supported), server stats (CPU, RAM, temperature, disks, network, uptime) and a Docker container list.
 - **Docker**: add running containers as apps in one click. Their links are built from `HOST_IP` and the published port. Linked tiles show the container's state, and every app gets an online/offline dot (checked from the server, so LAN addresses work).
-- **Themes**: `jarvis` (Tron / Iron Man HUD with an arc-reactor clock and a boot sequence), `floral` (pastels, flowers and a cat), `midnight` and `daylight`. You can also add live custom CSS, or drop your own theme `.css` files into `/data/themes`.
+- **Themes**: `jarvis` (Iron Man HUD with an arc-reactor clock and a boot sequence), `floral` / Blossom (pastels, flowers and a cat), `moonlit` / Moonlit Garden (Blossom after dark: stars, fireflies, a sleepy cat), `grid` / Neon Grid (Tron-style light lines, a grid floor and racing light trails), `synthwave` (neon sunset over a grid), `terminal` (green phosphor CRT), `ocean` / Nautical (waves and a compass), `forest` / Cabin (pines and fireflies), `nord`, `festive` / Holiday (snow and lights), `midnight` and `daylight`. See [Themes](#themes) for making your own and switching by day and night.
 - **Background pictures**: upload several and have them rotate, with dim and blur controls.
 - **Heimdall import** that keeps names, links, colours, **icons** and tags (tags become folders).
 - **Search bar** that finds your apps, settings (type `weather` or `password`) and actions (`add folder`, `check`, another person's name), or searches the web. Press `/` or `Ctrl+K` to focus it.
@@ -119,7 +119,7 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
 - **Setup guide**: a new, empty page asks for its name, look, weather location, apps and (where page passwords are used) a password. Run it again from Settings → Look.
 - **Icons**: type `di:<name>` to use dashboard-icons (for example `di:sonarr`), paste a URL, upload a file, use **Find icon**, or use **Use site icon**. **Save locally** downloads the icon so it works offline.
 - **⚙ Settings**
-  - **Look**: theme, icon style and size, title, greeting, background pictures, custom CSS.
+  - **Look**: theme, your own colours and fonts, day/night switching, icon style and size, title, greeting, background pictures, custom CSS.
   - **Widgets**: weather location, calendar feeds, which column each widget is in, and whether stats and Docker are visible without logging in.
   - **Apps & Docker**: add containers, sort A–Z, find missing icons.
   - **Pages** (admin): add, rename or delete pages, or copy one page's apps to a new page.
@@ -151,6 +151,17 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
 - **Status dots**: apps that match a Docker container (chosen in the app editor, or matched automatically by name or image) show the container's state. Other apps are checked over the web from inside the container.
 - **Red status dots on apps that work**: the web check runs from inside the container. Settings → Apps & Docker → **Check all apps now** shows the reason for each one. Common fixes are: use the LAN IP instead of a Tailscale or MagicDNS name, set `network_mode: host`, or mark the link as a website.
 - **Container labels** (optional) override the guesses: `jarvis.name`, `jarvis.url`, `jarvis.icon`. Homepage-style `homepage.name`, `homepage.href` and `homepage.icon` labels also work.
+
+## Themes
+
+Settings → Look:
+
+- **Theme**: pick one of the built-in themes, or a saved theme.
+- **Customize colours & fonts**: start from the current theme and change its accent, second accent, background, panels, text and dim text colours. You can also change how see-through the panels are, the font, the corner rounding and the glass blur. Changes show as you make them. ↺ next to a colour puts the theme's own colour back. A new background colour replaces the theme's pattern.
+- **Save as a theme**: name your tweaks and every page on the dashboard can use them. Saving again under the same name updates it; × on its card deletes it.
+- **Day and night**: switch between a day theme and a night theme automatically, at sunrise and sunset (from the weather location), at set times, or with the device's dark mode. For example, use Blossom by day and Moonlit Garden at night. Either one can be a saved theme.
+
+You can still add live custom CSS (Settings → Look → Custom CSS), or drop your own theme `.css` files into `/data/themes`. A file named `mytheme.css` styles `.theme-mytheme`.
 
 ## Ask JARVIS (AI assistant)
 

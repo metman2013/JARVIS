@@ -38,6 +38,8 @@ function defaultConfig(slug, name, theme) {
       briefing: true,
       greetingName: jarvis ? 'sir' : (name || ''),
       tileStyle: theme === 'jarvis' ? 'hex' : 'phone',
+      themeCustom: {}, savedTheme: '',
+      autoTheme: { enabled: false, mode: 'sun', day: 'page', night: theme === 'floral' ? 'moonlit' : 'midnight', dayAt: '07:00', nightAt: '19:00' },
       iconSize: 64,
       showLabels: true,
       statusDots: true,

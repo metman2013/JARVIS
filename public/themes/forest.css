@@ -1,0 +1,32 @@
+/* ===== Cabin — pine forest at dusk, warm wood & fireflies ===== */
+.theme-forest {
+  --bg: #13241b; --bg-2: #1d3326;
+  --panel: rgba(34, 30, 24, .72); --panel-border: rgba(224, 169, 109, .2); --panel-blur: 10px;
+  --text: #f1e7d6; --muted: #b5a68c; --accent: #e0a96d; --accent-2: #9ccc65; --on-accent: #22180c;
+  --accent-rgb: 224 169 109; --accent-2-rgb: 156 204 101;
+  --good: #9ccc65; --bad: #ef6f5e; --warn: #f2c14e;
+  --radius: 12px; --tile-radius: 20%; --tile-bg: rgba(224, 169, 109, .1); --tile-shadow: 0 6px 16px rgba(0, 0, 0, .4);
+  --font: 'Nunito', 'Inter', system-ui, sans-serif; --font-display: 'Lora', Georgia, serif; --font-clock: 'Lora', Georgia, serif;
+  --input-bg: rgba(255, 240, 220, .05); --input-border: rgba(224, 169, 109, .25);
+}
+.theme-forest { background:
+  radial-gradient(ellipse 60% 40% at 50% 100%, rgba(224, 169, 109, .16), transparent 70%),
+  linear-gradient(180deg, #2b3a4a 0%, #26392f 35%, #13241b 70%, #0d1912 100%); background-attachment: fixed; }
+/* pine silhouettes along the bottom, fireflies */
+.theme-forest .decor span { display: block; }
+.theme-forest .decor .d1 { left: 0; right: 0; bottom: 0; height: 170px; opacity: .9; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='170'%3E%3Cg fill='%230a140e'%3E%3Cpath d='M30 170 L30 150 L5 150 L30 115 L12 115 L35 80 L20 80 L42 40 L64 80 L49 80 L72 115 L54 115 L79 150 L54 150 L54 170z'/%3E%3Cpath d='M130 170 L130 158 L112 158 L130 132 L117 132 L134 106 L123 106 L140 76 L157 106 L146 106 L163 132 L150 132 L168 158 L150 158 L150 170z'/%3E%3Cpath d='M240 170 L240 145 L210 145 L240 105 L218 105 L246 62 L228 62 L254 18 L280 62 L262 62 L290 105 L268 105 L298 145 L268 145 L268 170z'/%3E%3Cpath d='M320 170 L320 160 L306 160 L322 138 L312 138 L326 116 L340 138 L330 138 L346 160 L332 160 L332 170z'/%3E%3C/g%3E%3C/svg%3E") 0 100% / 360px 170px repeat-x; }
+.theme-forest .decor .d2, .theme-forest .decor .d3, .theme-forest .decor .d4, .theme-forest .decor .d5 { width: 5px; height: 5px; border-radius: 50%; background: #f5f2a0; box-shadow: 0 0 10px 3px rgba(240, 235, 120, .6); animation: fo-fly 12s ease-in-out infinite; }
+.theme-forest .decor .d2 { left: 12%; bottom: 22%; } .theme-forest .decor .d3 { left: 38%; bottom: 14%; animation-delay: -4s; animation-duration: 15s; }
+.theme-forest .decor .d4 { left: 70%; bottom: 26%; animation-delay: -7s; } .theme-forest .decor .d5 { left: 88%; bottom: 12%; animation-delay: -2s; animation-duration: 17s; }
+@keyframes fo-fly { 0%, 100% { transform: translate(0, 0); opacity: 0; } 20% { opacity: 1; } 50% { transform: translate(30px, -50px); opacity: .3; } 70% { opacity: 1; } }
+/* a crescent moon behind the clock */
+.theme-forest .hero-art::before { content: ''; width: 120px; height: 120px; border-radius: 50%; transform: translate(250px, -30px); box-shadow: inset -22px 8px 0 0 #f1e7d6; opacity: .5; filter: drop-shadow(0 0 18px rgba(241, 231, 214, .35)); }
+.theme-forest .brand-title { font-family: var(--font-display); color: var(--accent); }
+.theme-forest .time { font-weight: 500; }
+.theme-forest .greeting { color: var(--accent-2); font-family: var(--font-display); font-style: italic; }
+.theme-forest .panel { background-image: linear-gradient(180deg, rgba(224, 169, 109, .05), transparent 40%); }
+.theme-forest .panel-t { color: var(--accent); }
+.theme-forest .panel-t::before { content: '🌲 '; }
+.theme-forest .modal, .theme-forest .drawer, .theme-forest .search-results, .theme-forest .profile-menu { background: #231f19; }
+@media (max-width: 720px) { .theme-forest .hero-art::before { display: none; } }
+@media (prefers-reduced-motion: reduce) { .theme-forest .decor span { animation: none !important; } }

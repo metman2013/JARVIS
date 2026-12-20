@@ -1,12 +1,8 @@
 import { $, $$, el, svg, api, iconSrc, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, clearOfflineCache } from './common.js';
-import { S, save, render, renderApps, reloadWidgets, iconNode, loginModal, loadServices, loadNotices } from './dash.js';
+import { THEME_INFO, FONTS, COLOR_KEYS, toHex, alphaOf, hasCustom, isNight } from './themes.js';
+import { applyTheme, S, save, render, renderApps, reloadWidgets, iconNode, loginModal, loadServices, loadNotices } from './dash.js';
 
-export const THEME_INFO = {
-  jarvis: ['J.A.R.V.I.S.', 'Tron / Iron Man holographic command center', ['#020a12', '#00e5ff', '#ff9f1c']],
-  floral: ['Blossom', 'Soft florals, pastels & cats', ['#fde2e4', '#e07a9b', '#b392f0']],
-  midnight: ['Midnight', 'Clean dark glass', ['#0b0f17', '#5aa9ff', '#a77bff']],
-  daylight: ['Daylight', 'Bright and minimal', ['#eef2f7', '#2563eb', '#0ea5e9']],
-};
+export { THEME_INFO };
 const TABS = [['look', 'Look'], ['widgets', 'Widgets'], ['apps', 'Apps & Docker'], ['alerts', 'Alerts'], ['import', 'Import / Backup'], ['account', 'Security'], ['pages', 'Pages']];
 let drawer = null, tab = 'look';
 
@@ -15,6 +11,8 @@ let drawer = null, tab = 'look';
 export const SETTINGS_INDEX = [
   ['look', 'This page', 'name rename address slug url link page'],
   ['look', 'Theme', 'theme look colors colours jarvis floral cats dark light midnight daylight'],
+  ['look', 'Customize colours & fonts', 'customize customise theme editor colors colours accent background panel text font rounded corners blur glass save theme my own create'],
+  ['look', 'Day and night', 'day night automatic switch dark mode light mode sunrise sunset schedule auto theme evening morning'],
   ['look', 'Header', 'title subtitle greeting briefing good morning sir name'],
   ['look', 'App icons', 'icon icons style size shape labels hexagon round cards tiles new tab clock 24 seconds'],
   ['look', 'Phones', 'phone mobile tablet tabs layout swipe'],
@@ -184,11 +182,9 @@ function look() {
       field('Name', el('div', { class: 'inline' }, nameIn, el('button', { class: 'btn small', onclick: saveName }, 'Save')), 'Shown on the profile picker and your avatar.'),
       field('Address', el('div', { class: 'inline' }, el('span', { class: 'muted small' }, `${location.host}/`), slugIn, el('button', { class: 'btn small', onclick: saveSlug }, 'Change')), 'Lowercase letters, numbers and dashes.')),
     el('button', { class: 'btn small', style: { margin: '-4px 0 14px' }, onclick: () => { closeSettings(); import('./wizard.js').then((w) => w.runWizard()); } }, 'Run the setup guide again'),
-    section('Theme', el('div', { class: 'theme-cards' }, themes.map((t) => {
-      const [name, desc, sw] = THEME_INFO[t] || [t, 'Custom theme', ['#222', '#888', '#bbb']];
-      return el('button', { class: `theme-card${S.cfg.theme === t ? ' on' : ''}`, onclick: () => { S.cfg.theme = t; save(); render(); drawTab(); } },
-        el('div', { class: 'sw' }, sw.map((c) => el('i', { style: { background: c } }))), el('b', {}, name), el('small', {}, desc));
-    }))),
+    themeSection(drawTab),
+    customizeSection(drawTab),
+    dayNightSection(),
     section('Header',
       field('Title', el('input', { value: a.title, oninput: debounce((e) => change((v) => (a.title = v))(e.target.value), 300) })),
       field('Subtitle', el('input', { value: a.subtitle, oninput: debounce((e) => change((v) => (a.subtitle = v))(e.target.value), 300) })),
@@ -212,6 +208,128 @@ function look() {
     section('Custom CSS',
       el('p', { class: 'muted small' }, 'Tweak anything live, e.g. :root { --accent: #ff4fd8 }'),
       el('textarea', { class: 'code', rows: 6, spellcheck: 'false', value: a.customCss, oninput: debounce((e) => { a.customCss = e.target.value; $('#custom-css').textContent = a.customCss; save(); }, 400) })));
+}
+
+// ------------------------------------------------------------------ themes
+const themeOrder = () => [...Object.keys(THEME_INFO).filter((t) => S.info.themes.includes(t)), ...S.info.themes.filter((t) => !THEME_INFO[t])];
+const themeName = (t) => (THEME_INFO[t] || [t])[0];
+const saved = () => S.info.savedThemes || [];
+async function refreshSaved() { try { S.info.savedThemes = await api('GET', '/api/saved-themes'); } catch {} }
+
+function themeCard({ name, desc, sw, on, onclick, onDelete }) {
+  return el('button', { class: `theme-card${on ? ' on' : ''}`, onclick },
+    el('div', { class: 'sw' }, sw.map((c) => el('i', { style: { background: c } }))), el('b', {}, name), el('small', {}, desc),
+    onDelete ? el('span', { class: 'tc-del', title: 'Delete this saved theme', role: 'button', onclick: (e) => { e.stopPropagation(); onDelete(); } }, '×') : null);
+}
+function themeSection(redraw) {
+  const a = S.cfg.appearance;
+  const pick = (theme, custom, savedId) => {
+    const prev = { theme: S.cfg.theme, custom: a.themeCustom, savedId: a.savedTheme };
+    const lost = hasCustom(a.themeCustom) && !a.savedTheme && !savedId;
+    S.cfg.theme = theme; a.themeCustom = { ...(custom || {}) }; a.savedTheme = savedId || '';
+    save(); render(); redraw();
+    if (lost) toast('Your colour tweaks were cleared', 'info', 6000, { label: 'Undo', run: () => { S.cfg.theme = prev.theme; a.themeCustom = prev.custom; a.savedTheme = prev.savedId; save(); render(); redraw(); } });
+  };
+  const builtIn = themeOrder().map((t) => {
+    const [name, desc, sw] = THEME_INFO[t] || [t, 'Custom theme file', ['#222', '#888', '#bbb']];
+    return themeCard({ name, desc, sw, on: S.cfg.theme === t && !a.savedTheme, onclick: () => pick(t, {}, '') });
+  });
+  const mine = saved().map((st) => {
+    const base = THEME_INFO[st.base] || [st.base, '', ['#222', '#888', '#bbb']];
+    const c = st.custom || {};
+    return themeCard({
+      name: st.name, desc: `Based on ${base[0]}`, sw: [c.bg || base[2][0], c.accent || base[2][1], c.accent2 || base[2][2]], on: a.savedTheme === st.id,
+      onclick: () => pick(st.base, st.custom, st.id),
+      onDelete: async () => {
+        if (!(await confirmBox(`Delete the saved theme “${st.name}”? Pages using it keep their colours.`))) return;
+        try { await api('DELETE', `/api/saved-themes/${st.id}`); await refreshSaved(); if (a.savedTheme === st.id) { a.savedTheme = ''; save(); } redraw(); } catch (e) { toast(e.message, 'error'); }
+      },
+    });
+  });
+  return section('Theme',
+    el('div', { class: 'theme-cards' }, builtIn),
+    mine.length ? el('h4', { class: 'sub-h' }, 'Saved themes') : null,
+    mine.length ? el('div', { class: 'theme-cards' }, mine) : null);
+}
+
+function customizeSection(redraw) {
+  const a = S.cfg.appearance;
+  if (!a.themeCustom || typeof a.themeCustom !== 'object') a.themeCustom = {};
+  const c = a.themeCustom;
+  const showing = S.look && (S.look.theme !== S.cfg.theme || JSON.stringify(S.look.custom || {}) !== JSON.stringify(c));
+  const cs = getComputedStyle(document.body);
+  const live = () => applyTheme(S.cfg);
+  const commit = debounce(() => save(), 500);
+  const rows = COLOR_KEYS.map(([k, label, prop]) => {
+    const inp = el('input', { type: 'color', value: c[k] || toHex(cs.getPropertyValue(prop)) });
+    const reset = el('button', { class: 'ce-reset', type: 'button', title: 'Back to the theme’s colour', hidden: !c[k] || null, onclick: () => { delete c[k]; if (k === 'panel') delete c.panelAlpha; reset.hidden = true; applyTheme(S.cfg); inp.value = toHex(getComputedStyle(document.body).getPropertyValue(prop)); save(); } }, '↺');
+    inp.addEventListener('input', () => { c[k] = inp.value; if (k === 'panel' && c.panelAlpha == null) c.panelAlpha = +alphaOf(cs.getPropertyValue('--panel')).toFixed(2); reset.hidden = false; live(); commit(); });
+    return el('label', { class: 'ce-row' }, inp, el('span', { class: 'grow' }, label), reset);
+  });
+  const slider = (label, key, min, max, step, cur, unit, onSet) => {
+    const out = el('span', { class: 'muted small' });
+    const show = (v) => (out.textContent = `${v}${unit}`);
+    const inp = el('input', { type: 'range', min, max, step, value: c[key] ?? cur });
+    show(c[key] ?? cur);
+    inp.addEventListener('input', () => { c[key] = +inp.value; if (onSet) onSet(); show(inp.value); live(); commit(); });
+    return el('label', { class: 'field' }, el('span', { class: 'field-l' }, label, ' ', out), inp);
+  };
+  const panelAlpha = slider('Panel see-through', 'panelAlpha', 0.2, 1, 0.02, +alphaOf(cs.getPropertyValue('--panel')).toFixed(2), '', () => { if (!c.panel) c.panel = toHex(cs.getPropertyValue('--panel')); });
+  const nameIn = el('input', { placeholder: 'e.g. Sunset Blossom', maxlength: 40, value: (saved().find((x) => x.id === a.savedTheme) || {}).name || '' });
+  const saveAs = async () => {
+    const name = nameIn.value.trim();
+    if (!name) { nameIn.focus(); return toast('Give the theme a name first', 'error'); }
+    try {
+      const t = await api('POST', '/api/saved-themes', { name, base: S.cfg.theme, custom: c });
+      await refreshSaved(); a.savedTheme = t.id; save(); redraw(); toast(`Saved “${t.name}” — every page can use it now`, 'ok');
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  return section('Customize colours & fonts',
+    el('p', { class: 'muted small' }, `Start from ${themeName(S.cfg.theme)} and make it yours. Changes show as you go.`),
+    showing ? el('p', { class: 'warn small' }, 'Day/night switching is showing a different theme right now, so you won’t see these changes until it switches back.') : null,
+    el('div', { class: 'ce-grid' }, rows),
+    c.bg || c.bg2 ? el('p', { class: 'muted small' }, 'A new background colour replaces the theme’s background pattern. Reset both background colours to bring it back.') : null,
+    panelAlpha,
+    field('Font', select(FONTS, c.font || '', (v) => { if (v) c.font = v; else delete c.font; live(); save(); })),
+    slider('Rounded corners', 'radius', 0, 32, 1, parseInt(cs.getPropertyValue('--radius')) || 18, 'px'),
+    slider('Glass blur', 'blur', 0, 30, 1, parseInt(cs.getPropertyValue('--panel-blur')) || 0, 'px'),
+    el('div', { class: 'inline ce-actions' },
+      el('button', { class: 'btn small', type: 'button', onclick: () => { a.themeCustom = {}; a.savedTheme = ''; applyTheme(S.cfg); save(); redraw(); } }, 'Reset to the theme')),
+    el('h4', { class: 'sub-h' }, 'Save as a theme'),
+    el('p', { class: 'muted small' }, 'Saved themes show up for every page on this dashboard, and can be used for day/night switching. Saving with an existing name updates it.'),
+    el('div', { class: 'inline' }, nameIn, el('button', { class: 'btn small primary', type: 'button', onclick: saveAs }, 'Save theme')));
+}
+
+function dayNightSection() {
+  const a = S.cfg.appearance;
+  const n = (a.autoTheme ||= { enabled: false, mode: 'sun', day: 'page', night: 'midnight', dayAt: '07:00', nightAt: '19:00' });
+  const opts = [['page', `This page’s theme (${themeName(S.cfg.theme)}${hasCustom(a.themeCustom) ? ', with your tweaks' : ''})`],
+    ...themeOrder().map((t) => [t, themeName(t)]), ...saved().map((st) => [`saved:${st.id}`, `${st.name} (saved)`])];
+  const upd = () => { save(); applyTheme(S.cfg); drawNow(); };
+  const now = el('p', { class: 'muted small' });
+  const sun = S.weather && S.weather.daily && S.weather.daily[0];
+  const fmt = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const drawNow = () => {
+    if (!n.enabled) { now.textContent = ''; return; }
+    const night = isNight(n, sun ? { sunrise: sun.sunrise, sunset: sun.sunset } : null);
+    now.textContent = `Right now it’s ${night ? 'night' : 'day'}, so the ${night ? 'night' : 'day'} theme is showing.`;
+  };
+  const times = el('div', { class: 'grid2' },
+    field('Day starts', el('input', { type: 'time', value: n.dayAt || '07:00', onchange: (e) => { n.dayAt = e.target.value || '07:00'; upd(); } })),
+    field('Night starts', el('input', { type: 'time', value: n.nightAt || '19:00', onchange: (e) => { n.nightAt = e.target.value || '19:00'; upd(); } })));
+  const sunNote = el('p', { class: 'muted small' }, sun && sun.sunrise ? `Today: sunrise ${fmt(sun.sunrise)}, sunset ${fmt(sun.sunset)} (from the weather location).` : 'No weather location yet, so it uses the times below until one is set.');
+  const showMode = () => { times.hidden = n.mode === 'device' || (n.mode === 'sun' && sun && sun.sunrise) ? true : null; sunNote.hidden = n.mode !== 'sun' || null; };
+  const body = el('div', { class: n.enabled ? '' : 'ham-off' },
+    el('div', { class: 'grid2' },
+      field('Day theme', select(opts, n.day || 'page', (v) => { n.day = v; upd(); })),
+      field('Night theme', select(opts, n.night || 'midnight', (v) => { n.night = v; upd(); }))),
+    field('Switch', select([['sun', 'At sunrise and sunset'], ['times', 'At set times'], ['device', 'With the device’s dark mode']], n.mode || 'sun', (v) => { n.mode = v; showMode(); upd(); })),
+    sunNote, times, now);
+  showMode(); drawNow();
+  return section('Day and night',
+    el('p', { class: 'muted small' }, 'Use a light theme by day and a dark one at night, for example Blossom by day and Moonlit Garden at night.'),
+    toggle('Switch themes automatically', !!n.enabled, (v) => { n.enabled = v; body.classList.toggle('ham-off', !v); upd(); }),
+    body);
 }
 
 // ------------------------------------------------------------------ Widgets
