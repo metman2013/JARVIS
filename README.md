@@ -33,6 +33,7 @@ A self-hosted home dashboard to replace Heimdall. Each person gets their own pag
    | `DISK_PATHS` | Disks for the stats widget, as `Label:/path` (paths inside the container), for example `System:/host/root,Media:/host/media` (and mount `/mnt/media:/host/media:ro`). |
    | `HOST_OVERRIDES` | `koeble.dev:192.168.1.12` sends status checks for that domain and all its subdomains straight to Caddy. Use this when apps are linked by domain and the container can't resolve or reach them. |
    | `HOST_NAME` | Optional name shown on the stats widget. |
+   | `ANTHROPIC_API_KEY` | Optional. Turns on **Ask JARVIS**, the AI assistant (see [below](#ask-jarvis-ai-assistant)). Create a key in the [Claude Console](https://platform.claude.com) under API keys. It stays on the server; browsers never see it. |
    | `PUSH_CONTACT` | Optional `mailto:` or `https:` address given to the phone push services with each alert. It defaults to this project's GitHub page. |
 4. To import from Heimdall with its exact icons, uncomment the `/heimdall` volume and point it at Heimdall's config folder (the folder that contains `www/app.sqlite`).
 5. Deploy, then open `http://192.168.1.12`.
@@ -135,6 +136,7 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
   - **Generic JSON**: by default the same fields as Home Assistant. A custom body can use `{{title}}`, `{{message}}`, `{{level}}`, `{{source}}`, `{{url}}`, `{{page}}`, `{{time}}` and `{{emoji}}`.
   - Destination addresses and tokens are kept on the server and shown only to people who can edit the page; tokens are never shown again after saving. Sending to one of the dashboard's own `/hook/` addresses is refused, and anything it sends carries a marker so it can't loop back in.
 - **Amateur radio** (Settings → Widgets → **Amateur radio**, off until you turn it on): the solar and band-conditions ticker from [Ham Radio Banner](https://github.com/KD2YFY/HamRadioBanner) scrolls under the header, with your callsign and a UTC clock: SFI, sunspots, A/K, X-ray, solar wind, Bz, geomag and noise, HF bands by day and night, the VHF outlook (aurora, 6m F2, sporadic-E) and VHF openings. The optional **Amateur Radio** panel (a **Radio** tab on phones) shows the same in detail. Ham news headlines (ARRL, Newsline and DX-World to start; any RSS feed or a site with a feed) can be shown in the panel and scrolled on a second ticker line. The briefing gets a line about which bands are good. Hover over the ticker to pause it. Data: N0NBH (hamqsl.com) through the KD2YFY.net cache, refreshed every 15 minutes, plus NOAA SWPC for the aurora and Kp forecast. The weather location is used to tell day from night.
+- **Ask JARVIS** (Settings → Widgets → **Ask JARVIS (AI assistant)**, off until you turn it on): a chat button in the header opens a conversation with the assistant. See [Ask JARVIS](#ask-jarvis-ai-assistant).
 - **Calendar**: in Google Calendar, go to Settings → your calendar → **Integrate calendar** → **Secret address in iCal format** (it ends in `/private-…/basic.ics`). The "Public address" gives HTTP 401 unless the calendar is public.
 - **Ambient Weather station**: Settings → Widgets → **Personal weather station**. Paste the API key and Application key from ambientweather.net → Account → API Keys. If the account has more than one station, enter the one you want in **Station MAC address**. Any format works (`00:0E:C6:20:0F:7B`, dashes, or no separators), or pick it from the list after **Connect & test**. Live readings (temperature, wind and gust, rain, pressure, UV, indoor) replace the current conditions. The forecast still comes from Open-Meteo. The keys are never sent to people viewing the page without edit rights.
 - **App or website**: each link has a **Type** in its editor. **Apps** (self-hosted) get a green or red dot. **Websites** (Gemini, Gmail…) are never checked. Links left on **Automatic** count as apps when they point to your home network: LAN or Tailscale IPs, `.local`/`.lan`/`.ts.net` names, your `HOST_OVERRIDES` domains, or a matching container. Everything else counts as a website.
@@ -149,6 +151,23 @@ Heimdall tags become folders (you can turn this off). Choose **Add** to merge wi
 - **Status dots**: apps that match a Docker container (chosen in the app editor, or matched automatically by name or image) show the container's state. Other apps are checked over the web from inside the container.
 - **Red status dots on apps that work**: the web check runs from inside the container. Settings → Apps & Docker → **Check all apps now** shows the reason for each one. Common fixes are: use the LAN IP instead of a Tailscale or MagicDNS name, set `network_mode: host`, or mark the link as a website.
 - **Container labels** (optional) override the guesses: `jarvis.name`, `jarvis.url`, `jarvis.icon`. Homepage-style `homepage.name`, `homepage.href` and `homepage.icon` labels also work.
+
+## Ask JARVIS (AI assistant)
+
+An optional assistant that talks back. It runs on the Claude API, through your own Anthropic account.
+
+1. Create an API key in the [Claude Console](https://platform.claude.com) (API keys), and add some credit to the account.
+2. Add `ANTHROPIC_API_KEY=<your key>` to the stack's environment in Portainer and redeploy.
+3. Settings → Widgets → **Ask JARVIS (AI assistant)** → turn it on. The section confirms that the key is set.
+
+Open it with the chat button in the header or **Ctrl+J**. You can also type a question in the search bar and pick "Ask JARVIS". The chat has buttons for common questions ("Brief me", "What's down?", "Weather today", "What's on my calendar?", "How are the bands?"; edit them in settings). You can also type anything.
+
+- **Spoken replies:** each sentence is read aloud as it arrives, using the browser's built-in voices (Firefox, Chrome, Edge and Safari all have them). The speaker button mutes it; the gear picks a voice and speed for that device. On the JARVIS theme it picks a British male voice if the device has one. The speaker on a reply says it again.
+- **What it knows:** it looks things up live with read-only tools: weather and the weather station, the calendar, which apps and services are down, notices, server stats, Docker containers and band conditions. It can't change settings or restart anything. Server stats and Docker are only used when the page shows them to that person. It also answers general questions.
+- **Personality:** the JARVIS theme gets the butler, addressed as "sir" (or the greeting name). Other themes get a friendly assistant. You can rename it (for example "Kitty" on the floral page), change what it calls you and add personality notes.
+- **Who can use it:** only people who can edit the page, unless you turn on "Let visitors who aren't logged in ask too".
+- **Cost:** with Claude Opus 5.5 (the default) a question costs a few cents, and a briefing that checks several things costs a little more. Sonnet 5.5 costs about half as much and Haiku 5.5 well under a cent. Settings shows this month's questions and an estimated cost. A daily question limit (100 to start) guards against surprises.
+- **Privacy:** questions, and the dashboard data a question looks up, are sent to Anthropic's API to produce the answer. Nothing is sent until someone asks. The conversation is kept in that browser tab only, and Start over clears it.
 
 ## Development
 

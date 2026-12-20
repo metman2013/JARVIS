@@ -64,6 +64,10 @@ function defaultConfig(slug, name, theme) {
         news: false, newsTicker: true, feeds: 'ARRL | https://www.arrl.org/arrl.rss\nNewsline | https://www.arnewsline.org\nDX-World | https://www.dx-world.net', newsItems: 5,
         briefing: true,
       },
+      assistant: {
+        enabled: false, name: 'JARVIS', address: '', style: '', model: 'claude-opus-5-5', viewers: false, dailyLimit: 100, voice: true,
+        presets: 'Brief me\nWhat\'s down?\nWeather today\nWhat\'s on my calendar?\nHow are the bands?',
+      },
     },
     items: [],
   };

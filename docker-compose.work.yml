@@ -25,6 +25,7 @@ services:
       - DEFAULT_USER=                          # optional: send the bare address straight to one page
       # - HOST_OVERRIDES=corp.example.com:10.0.0.5   # optional: internal domains to send straight to an IP for status checks
       - DISK_PATHS=System:/host/root           # disks for the stats widget, Label:/path,… (paths inside the container)
+      # - ANTHROPIC_API_KEY=                   # optional: turns on Ask JARVIS, the AI assistant (key from platform.claude.com)
     volumes:
       - jarvis-work-data:/data                     # pages, passwords (hashed), uploads, icons: back this up
       - /var/run/docker.sock:/var/run/docker.sock:ro   # Docker widget + container status dots (read-only)

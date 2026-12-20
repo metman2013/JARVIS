@@ -29,6 +29,7 @@ export const SETTINGS_INDEX = [
   ['widgets', 'Services', 'services monitor uptime kuma proxmox home assistant port ping tcp http'],
   ['widgets', 'Notices', 'notices webhook webhooks hook sonarr radarr watchtower grafana alertmanager discord slack ntfy gotify curl quiet hours'],
   ['widgets', 'Amateur radio', 'ham amateur radio solar sunspots propagation band conditions hf vhf aurora sporadic e skip callsign utc ticker arrl news hamqsl n0nbh'],
+  ['widgets', 'Ask JARVIS (AI assistant)', 'ai assistant claude anthropic chat ask jarvis talk voice speak spoken conversation questions presets buttons api key model'],
   ['apps', 'Organize', 'sort a-z alphabetical missing icons store icons locally'],
   ['apps', 'Online status dots', 'status dots red green offline online check host overrides caddy'],
   ['apps', 'Docker containers', 'docker add containers labels all apps'],
@@ -277,6 +278,7 @@ function widgets() {
     servicesSection(w, side),
     noticesSection(w, side),
     hamSection(w, side),
+    assistantSection(w),
     section('Docker containers',
       S.info.docker ? null : el('p', { class: 'warn small' }, 'Docker socket is not mounted in the container — see README.'),
       toggle('Show container list', w.docker.enabled, reload((v) => (w.docker.enabled = v))),
@@ -467,6 +469,39 @@ function hamSection(w, side) {
   return section('Amateur radio',
     el('p', { class: 'muted small' }, 'Band conditions for the shack, like Ham Radio Banner: a scrolling solar ticker across the top, and an optional panel with the details.'),
     toggle('Turn on the amateur radio section', !!h.enabled, (v) => { h.enabled = v; body.classList.toggle('ham-off', !v); save(); render(); reloadWidgets(); }),
+    body);
+}
+
+// ---- Ask JARVIS: an optional chat assistant on the Claude API
+const AI_MODELS = [['claude-opus-5-5', 'Claude Opus 5.5 — smartest (a few cents a question)'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5 — balanced (about half that)'], ['claude-haiku-5-5', 'Claude Haiku 5.5 — fastest (well under a cent)']];
+function assistantSection(w) {
+  if (!w.assistant) w.assistant = { enabled: false };
+  const a = w.assistant;
+  const set = (fn) => (v) => { fn(v); save(); render(); };
+  const info = el('div', { class: 'ai-usage small' }, 'Checking…');
+  api('GET', `/api/u/${S.slug}/assistant/usage`).then((r) => {
+    const u = r.usage;
+    info.replaceChildren(
+      r.keySet ? el('p', { class: 'ok' }, '✓ ANTHROPIC_API_KEY is set on the server.')
+        : el('p', { class: 'warn' }, 'No ANTHROPIC_API_KEY on the server yet. Create a key in the Claude Console (platform.claude.com → API keys), add ANTHROPIC_API_KEY to the stack’s environment in Portainer and redeploy. The key stays on the server; browsers never see it.'),
+      el('p', { class: 'muted' }, `This month: ${u.questions} question${u.questions === 1 ? '' : 's'}, about $${u.cost.toFixed(u.cost < 1 ? 3 : 2)} (${Math.round((u.input + u.output) / 1000)}k tokens). Today: ${u.today}.`));
+  }).catch(() => info.replaceChildren());
+  const body = el('div', { class: a.enabled ? '' : 'ham-off' },
+    el('div', { class: 'grid2' },
+      field('Name', el('input', { value: a.name || 'JARVIS', maxlength: 30, onchange: (e) => { a.name = e.target.value.trim() || 'JARVIS'; save(); render(); } })),
+      field('Calls you', el('input', { value: a.address || '', maxlength: 40, placeholder: S.cfg.appearance.greetingName || (S.cfg.theme === 'jarvis' ? 'sir' : S.cfg.name), onchange: (e) => { a.address = e.target.value.trim(); save(); } }), 'Empty = the greeting name.')),
+    field('Personality notes', el('textarea', { rows: 2, maxlength: 500, placeholder: S.cfg.theme === 'jarvis' ? 'e.g. Dry British humour. Keep it brief.' : 'e.g. Cheerful, loves cat puns.', onchange: (e) => { a.style = e.target.value; save(); } }, a.style || ''), 'Optional. The theme already sets the tone: butler for JARVIS, friendly for the others.'),
+    field('Model', el('select', { onchange: (e) => { a.model = e.target.value; save(); } }, AI_MODELS.map(([v, l]) => el('option', { value: v, selected: (a.model || 'claude-opus-5-5') === v || null }, l)))),
+    field('Question buttons', el('textarea', { rows: 5, maxlength: 1000, onchange: (e) => { a.presets = e.target.value; save(); render(); } }, a.presets ?? ''),
+      'One per line. They appear above the text box; tap one to ask it. Lines about bands or propagation only show when the amateur radio section is on.'),
+    toggle('Speak the replies out loud', a.voice !== false, set((v) => (a.voice = v)), 'Uses the browser’s built-in voices. Each device can pick its own voice and mute it from the chat window.'),
+    toggle('Let visitors who aren’t logged in ask too', !!a.viewers, set((v) => (a.viewers = v)), 'Off = only people who can edit this page see the button. Questions cost money on your Anthropic account.'),
+    field('Daily question limit', select([[0, 'No limit'], [25, '25'], [50, '50'], [100, '100'], [250, '250']], +a.dailyLimit || 0, set((v) => (a.dailyLimit = +v)))),
+    info,
+    el('p', { class: 'muted small' }, 'It can read this page’s weather, calendar, app and service status, notices, server stats, Docker and band conditions, and answer general questions. It can’t change anything. Questions and the data it looks up are sent to Anthropic’s API to get the answer.'));
+  return section('Ask JARVIS (AI assistant)',
+    el('p', { class: 'muted small' }, 'A chat button in the header (or Ctrl+J, or type a question in the search bar). Talks back with spoken replies.'),
+    toggle('Turn on the assistant', !!a.enabled, (v) => { a.enabled = v; body.classList.toggle('ham-off', !v); save(); render(); }),
     body);
 }
 

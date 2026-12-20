@@ -1,6 +1,7 @@
 import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo, popover, registerApp, isOffline, isInstalled, canInstall, installApp, clearOfflineCache } from './common.js';
 import { openSettings, searchSettings } from './settings.js';
 import { shouldRunWizard, runWizard } from './wizard.js';
+import { assistantOn, assistantName, openAssistant, refreshAssistant } from './assistant.js';
 
 const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean)[0] || '');
 export const S = {
@@ -159,6 +160,7 @@ function setSaved(state) {
 export function render() {
   const cfg = S.cfg, a = cfg.appearance, w = cfg.widgets;
   applyTheme(cfg);
+  refreshAssistant();
   const left = [], right = [];
   const place = (key, node) => (w[key].side === 'right' ? right : left).push(node);
   if (w.weather.enabled) place('weather', panel('weather', 'Weather', weatherBody()));
@@ -208,6 +210,7 @@ function topbar() {
     el('div', { class: 'top-actions' },
       !S.editing && S.cfg.appearance.statusDots !== false ? el('button', { class: 'sb-status top-status', type: 'button', hidden: true, onclick: (e) => showDownList(e.currentTarget) },
         el('span', { class: 'ts-long' }), el('span', { class: 'ts-short' })) : null,
+      !S.editing && assistantOn() ? el('button', { class: 'icon-btn ai-open', title: `Ask ${assistantName()}  (Ctrl+J)`, onclick: () => openAssistant() }, svg(ICONS.chat)) : null,
       S.editing ? el('span', { id: 'save-ind', class: 'save-ind', 'data-state': saveState || 'saved' }, saveState === 'error' ? 'Not saved!' : 'Saved') : null,
       S.editing ? el('button', { class: 'btn small add-b', title: 'Add app', onclick: () => editApp(null) }, svg(ICONS.plus), el('span', { class: 'lbl' }, 'App')) : null,
       S.editing ? el('button', { class: 'btn small add-b', title: 'Add folder', onclick: addFolder }, svg(ICONS.folder), el('span', { class: 'lbl' }, 'Folder')) : null,
@@ -353,6 +356,11 @@ function commands(raw) {
     ...(S.info.users || []).filter((u) => u.slug !== slug).map((u) => ({ name: `Go to ${u.name}’s page`, icon: ICONS.home, keys: `switch page profile go ${u.name} ${u.slug}`, run: () => (location.href = '/' + encodeURIComponent(u.slug)) })),
   ].filter(Boolean);
   const hits = list.filter((c) => c.keys === '*' || w.every((x) => `${c.name} ${c.keys}`.toLowerCase().includes(x)));
+  // A question for the assistant: first when it reads like one, otherwise after the other matches
+  if (assistantOn() && raw.trim().length > 2 && !looksLikeUrl(raw)) {
+    const askIt = { name: `Ask ${assistantName()}: “${raw.trim()}”`, icon: ICONS.chat, run: () => openAssistant(raw.trim()) };
+    if (/\?\s*$|^(what|when|where|who|why|how|is|are|do|does|did|can|will|should|tell|give|brief|any)\b/i.test(raw.trim())) hits.unshift(askIt); else hits.push(askIt);
+  }
   if (edit) {
     for (const h of searchSettings(raw, 3)) hits.push({ name: h.title, hint: `Settings · ${h.tabName}`, icon: ICONS.gear, run: () => openSettings(h.tab, h.title, h.alt) });
   }

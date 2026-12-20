@@ -21,6 +21,7 @@ services:
       - DEFAULT_USER=                          # optional: send home.koeble.dev/ straight to this page (e.g. me)
       - HOST_OVERRIDES=koeble.dev:192.168.1.12      # status checks for *.koeble.dev go straight to Caddy (domain:IP,…)
       - DISK_PATHS=System:/host/root           # disks for the stats widget, Label:/path,… (paths inside the container)
+      # - ANTHROPIC_API_KEY=                   # optional: turns on Ask JARVIS, the AI assistant (key from platform.claude.com)
       # - DOCKER_HOST=tcp://docker-socket-proxy:2375   # optional: use a socket proxy instead of the socket mount
     volumes:
       - jarvis-data:/data                          # pages, uploads, icons (back this up)

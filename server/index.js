@@ -18,6 +18,7 @@ const push = require('./push');
 const notices = require('./notices');
 const ham = require('./ham');
 const outbound = require('./outbound');
+const assistant = require('./assistant');
 const pkg = require('../package.json');
 
 const PORT = +process.env.PORT || 80;
@@ -130,7 +131,7 @@ app.post('/api/users', requireAdmin, (req, res) => {
 // admin login / trusted network) — this matters when ADMIN_PASSWORD is unset and everyone counts as admin.
 const requireOwnerIfLocked = (req, res, next) => (!req.user.passwordHash || auth.canEdit(req, req.user)
   ? next() : res.status(401).json({ error: `“${req.user.name || req.user.slug}” has its own password: log in to that page first` }));
-app.delete('/api/users/:slug', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => { push.dropPage(req.user.slug); notices.dropPage(req.user.slug); outbound.dropPage(req.user.slug); res.json({ ok: store.deleteUser(req.user.slug) }); });
+app.delete('/api/users/:slug', requireAdmin, loadUser, requireOwnerIfLocked, (req, res) => { push.dropPage(req.user.slug); notices.dropPage(req.user.slug); outbound.dropPage(req.user.slug); assistant.dropPage(req.user.slug); res.json({ ok: store.deleteUser(req.user.slug) }); });
 // Change a page's address. Anyone who can edit the page may (its owner, or the admin).
 app.post('/api/users/:slug/rename', loadUser, requireEdit, (req, res) => {
   const oldSlug = req.user.slug;
@@ -139,6 +140,7 @@ app.post('/api/users/:slug/rename', loadUser, requireEdit, (req, res) => {
   push.renamePage(oldSlug, nu.slug);
   notices.renamePage(oldSlug, nu.slug);
   outbound.renamePage(oldSlug, nu.slug);
+  assistant.renamePage(oldSlug, nu.slug);
   // Keep whoever was logged in to the page logged in at its new address
   const s = auth.getSession(req);
   if (s.users.includes(oldSlug)) auth.setSession(req, res, { ...s, users: s.users.map((x) => (x === oldSlug ? nu.slug : x)) });
@@ -160,6 +162,7 @@ app.get('/api/u/:slug/me', loadUser, (req, res) => {
     private: req.user.private,
     name: req.user.name,
     theme: req.user.theme,
+    aiKey: assistant.keySet(),
   });
 });
 app.get('/api/u/:slug', loadUser, requireView, (req, res) => res.json(forViewer(req, req.user)));
@@ -368,6 +371,30 @@ app.post('/api/u/:slug/services/test', loadUser, requireEdit, wrap(async (req, r
   keepSecrets([m], req.user);
   res.json(await monitors.runService(m, true));
 }));
+
+// ---------- Ask JARVIS (Claude). Streams server-sent events: text pieces, tool use, done or error.
+const askAllowed = (req) => {
+  const a = req.user.widgets.assistant || {};
+  return a.enabled && (a.viewers || auth.canEdit(req, req.user));
+};
+app.post('/api/u/:slug/assistant', loadUser, requireView, async (req, res) => {
+  if (!askAllowed(req)) return res.status(403).json({ error: 'The assistant is off for this page' });
+  if (!assistant.keySet()) return res.status(503).json({ error: 'No ANTHROPIC_API_KEY is set on the server' });
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
+  const ac = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) ac.abort(); });
+  const send = (ev) => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(ev)}\n\n`); };
+  try {
+    await assistant.converse({ user: req.user, canEdit: auth.canEdit(req, req.user), history: (req.body || {}).messages, timeZone: (req.body || {}).timeZone, pageStatus: (u) => pageStatus(u, false), send, signal: ac.signal });
+  } catch (e) {
+    if (!ac.signal.aborted) {
+      if (!e.status || e.status >= 500) console.warn(`[jarvis] assistant: ${e.message}`);
+      send({ t: 'error', message: assistant.errorText(e) });
+    }
+  }
+  res.end();
+});
+app.get('/api/u/:slug/assistant/usage', loadUser, requireEdit, (req, res) => res.json({ keySet: assistant.keySet(), usage: assistant.usageFor(req.user.slug), models: assistant.MODELS }));
 
 // ---------- push notifications (alerts when an app or service goes down)
 // Everything the monitor watches on a page, as up/down checks
