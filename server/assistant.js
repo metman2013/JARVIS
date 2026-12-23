@@ -144,7 +144,8 @@ async function runTool(name, input, ctx) {
     }
     case 'get_server_stats': {
       if (!(w.stats && (w.stats.public || canEdit))) return 'Server stats are hidden from viewers on this page.';
-      return stats.getStats();
+      const st = await stats.getStats();
+      return st && st.temp != null ? { ...st, temp: undefined, cpuTempCelsius: st.temp } : st;
     }
     case 'get_containers': {
       if (!(w.docker && (w.docker.public || canEdit))) return 'Docker details are hidden from viewers on this page.';

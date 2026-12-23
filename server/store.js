@@ -55,7 +55,7 @@ function defaultConfig(slug, name, theme) {
     widgets: {
       search: { enabled: true, engine: 'google', customUrl: '' },
       weather: { enabled: true, side: 'left', name: '', lat: null, lon: null, units: 'imperial', station: { enabled: false, provider: 'ambient', apiKey: '', appKey: '', mac: '', showIndoor: true } },
-      stats: { enabled: jarvis, side: 'left', public: false },
+      stats: { enabled: jarvis, side: 'left', public: false, tempUnit: 'auto' },
       calendar: { enabled: true, side: 'right', days: 14, feeds: [], view: 'month' },
       docker: { enabled: jarvis, side: 'right', public: false, hideStopped: false },
       services: { enabled: false, side: 'left', title: 'Services', items: [] },

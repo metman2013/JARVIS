@@ -803,6 +803,12 @@ function bar(label, pct, text) {
     el('div', { class: 'bar-top' }, el('span', {}, label), el('span', { class: 'muted' }, text)),
     el('div', { class: 'bar' }, el('i', { style: { width: `${p}%` } })));
 }
+// CPU temperature arrives in °C; show it in the weather units unless the stats widget says otherwise
+function cpuTemp(c) {
+  const w = S.cfg.widgets, pref = (w.stats && w.stats.tempUnit) || 'auto';
+  const f = pref === 'F' || (pref === 'auto' && (w.weather || {}).units !== 'metric');
+  return f ? `${Math.round(c * 9 / 5 + 32)}°F` : `${Math.round(c)}°C`;
+}
 function renderStats() {
   const box = $('#w-stats .stats-body');
   if (!box) return;
@@ -815,7 +821,7 @@ function renderStats() {
     el('div', { class: 'gauges' },
       ring(s.cpu, 'CPU', `${Math.round(s.cpu)}%`),
       ring(memPct, 'RAM', `${Math.round(memPct)}%`),
-      s.temp != null ? ring(s.temp, 'TEMP', `${Math.round(s.temp)}°`) : ring((s.load[0] / s.cores) * 100, 'LOAD', s.load[0].toFixed(2))),
+      s.temp != null ? ring(s.temp, 'TEMP', cpuTemp(s.temp)) : ring((s.load[0] / s.cores) * 100, 'LOAD', s.load[0].toFixed(2))),
     el('div', { class: 'stat-lines' },
       el('div', {}, el('span', { class: 'muted' }, 'Memory'), el('span', {}, `${fmtBytes(s.memory.used)} / ${fmtBytes(s.memory.total)}`)),
       el('div', {}, el('span', { class: 'muted' }, 'Network'), el('span', {}, `↓ ${fmtBytes(s.net.rx)}/s  ↑ ${fmtBytes(s.net.tx)}/s`)),
