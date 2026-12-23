@@ -500,11 +500,11 @@ hr { border: 0; border-top: 1px solid var(--panel-border); margin: 14px 0; }
 @keyframes secflash { 0%, 40% { background: color-mix(in srgb, var(--accent) 14%, transparent); } 100% { background: transparent; } }
 
 /* Docker suggestions row (edit mode) */
-.suggest { display: flex; align-items: center; gap: 10px; margin: 0 auto 14px; max-width: 100%; padding: 8px 10px; border-radius: 14px; background: var(--panel); border: 1px solid var(--panel-border); backdrop-filter: blur(var(--panel-blur)); }
-.suggest-h { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; text-transform: uppercase; letter-spacing: .06em; }
+.suggest { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 10px; margin: 0 auto 14px; width: fit-content; max-width: 100%; padding: 8px 10px; border-radius: 14px; background: var(--panel); border: 1px solid var(--panel-border); backdrop-filter: blur(var(--panel-blur)); }
+.suggest-h { display: flex; align-items: center; gap: 6px; min-height: 34px; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; text-transform: uppercase; letter-spacing: .06em; }
 .suggest-h svg { width: 15px; height: 15px; }
-.suggest-list { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px; -webkit-overflow-scrolling: touch; }
-.suggest-list::-webkit-scrollbar { display: none; }
+.suggest-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px; min-width: 0; flex: 1 1 260px; }
+.chip-more { cursor: pointer; color: var(--accent); font: inherit; font-size: 13px; padding: 4px 12px; }
 .chip { display: flex; align-items: center; flex: none; border-radius: 999px; background: var(--tile-bg); border: 1px solid var(--panel-border); }
 .chip button { border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
 .chip-add { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 4px; font-size: 13px; white-space: nowrap; }

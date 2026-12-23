@@ -1436,14 +1436,31 @@ function renderSuggestions() {
   if (!list.length) return box.replaceChildren();
   box.replaceChildren(el('div', { class: 'suggest' },
     el('span', { class: 'suggest-h' }, svg(ICONS.box), 'From Docker'),
-    el('div', { class: 'suggest-list' }, ...list.slice(0, 12).map((c) => el('div', { class: 'chip' },
+    el('div', { class: 'suggest-list' }, ...list.slice(0, S.suggestAll ? list.length : 12).map((c) => el('div', { class: 'chip' },
       el('button', { class: 'chip-add', title: `Add ${c.title} (${c.url})`, onclick: () => undoable(`Added “${c.title}”`, () => {
         S.cfg.items.push({ id: newId(), type: 'app', name: c.title, url: c.url, icon: c.icon || '', color: '', description: '', container: c.name, ping: true, kind: 'app' });
       }) }, el('span', { class: 'chip-ic tile-icon' }, iconNode({ name: c.title, icon: c.icon })), el('span', {}, c.title), svg(ICONS.plus)),
       el('button', { class: 'chip-x', title: 'Don’t suggest this one', onclick: () => {
         S.cfg.appearance.hiddenSuggestions = [...(S.cfg.appearance.hiddenSuggestions || []), c.name];
         save(); renderSuggestions(); toast(`Won’t suggest ${c.title} again`, 'info', 5000, { label: 'Undo', run: () => { S.cfg.appearance.hiddenSuggestions = S.cfg.appearance.hiddenSuggestions.filter((x) => x !== c.name); save(); renderSuggestions(); } });
-      } }, '×'))))));
+      } }, '×'))),
+      list.length > 12 && !S.suggestAll ? el('button', { class: 'chip chip-more', type: 'button', onclick: () => { S.suggestAll = true; renderSuggestions(); } }, `+${list.length - 12} more`) : null)));
+}
+
+const hostOf = (u) => { try { return new URL(safeUrl(u)).hostname; } catch { return 'that address'; } };
+// Look for a site's icon by loading it in this browser (it can reach names the server can't)
+function browserSiteIcon(url) {
+  let base;
+  try { base = new URL(url); } catch { return Promise.resolve(''); }
+  if (!/^https?:$/.test(base.protocol)) return Promise.resolve('');
+  const cands = ['/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/favicon.svg', '/favicon.png', '/favicon.ico', '/favicon-32x32.png'].map((p) => new URL(p, base.origin).toString());
+  const tryOne = (src) => new Promise((res) => {
+    const img = new Image(); const t = setTimeout(() => { img.src = ''; res(false); }, 4000);
+    img.onload = () => { clearTimeout(t); res(img.naturalWidth > 0); };
+    img.onerror = () => { clearTimeout(t); res(false); };
+    img.src = src;
+  });
+  return (async () => { for (const c of cands) if (await tryOne(c)) return c; return ''; })();
 }
 
 // ---- Quick add: paste a web address (anywhere while editing) and it becomes an app
@@ -1773,6 +1790,17 @@ export async function editApp(id, intoFolder = null) {
   const iconI = el('input', { value: a.icon, placeholder: 'di:plex  or  https://…/icon.png', oninput: debounce((e) => { a.icon = e.target.value.trim(); drawPreview(); }, 300) });
   const setIcon = (v) => { a.icon = v; iconI.value = v; drawPreview(); };
   const busy = async (btn, fn) => { btn.disabled = true; try { await fn(); } catch (e) { toast(e.message, 'error'); } btn.disabled = false; };
+  // The site's own icon: fetched by the server (stored locally), else loaded from this browser
+  const useSiteIcon = async (quiet) => {
+    let err;
+    try { const r = await api('GET', `/api/icons/favicon?url=${encodeURIComponent(safeUrl(a.url))}`); setIcon(r.url); return true; } catch (x) { err = x; }
+    const found = await browserSiteIcon(safeUrl(a.url));
+    if (found) { setIcon(found); toast('Using the icon straight from the site. The dashboard server can’t reach it, so it isn’t stored locally.', 'info', 7000); return true; }
+    if (quiet) return false;
+    const dns = /ENOTFOUND|EAI_AGAIN|DNS/i.test(err.message);
+    toast(dns ? `The dashboard server can’t look up ${hostOf(a.url)}, and this browser found no icon there either. Upload one, or set HOST_OVERRIDES so the server can reach your home names.` : `No site icon found: ${err.message}`, 'error', 9000);
+    return false;
+  };
   const colorI = el('input', { type: 'color', value: a.color || '#222222', oninput: (e) => { a.color = e.target.value; drawPreview(); } });
   const folders = S.cfg.items.filter((x) => x.type === 'folder');
   let folderSel = cur;
@@ -1791,11 +1819,11 @@ export async function editApp(id, intoFolder = null) {
       }) }, svg(ICONS.upload), 'Upload'),
       el('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
         const r = await api('GET', `/api/icons/guess?name=${encodeURIComponent(a.name)}&url=${encodeURIComponent(a.url)}`);
-        r.icon ? setIcon(r.icon) : toast('No matching icon in dashboard-icons — try the site icon.', 'warn');
+        if (r.icon) return setIcon(r.icon);
+        if (!a.url) return toast('No matching icon in dashboard-icons. Add the address to try the site’s own icon.', 'warn');
+        if (!(await useSiteIcon(true))) toast(`No icon found for “${a.name}”: not in dashboard-icons, and the site has none we could load. Upload one instead.`, 'warn', 8000);
       }) }, 'Find icon'),
-      el('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, async () => {
-        const r = await api('GET', `/api/icons/favicon?url=${encodeURIComponent(safeUrl(a.url))}`); setIcon(r.url);
-      }) }, 'Use site icon'),
+      el('button', { class: 'btn small', onclick: (e) => busy(e.currentTarget, () => useSiteIcon(false)) }, 'Use site icon'),
       el('button', { class: 'btn small', title: 'Download the icon into the dashboard so it works offline', onclick: (e) => busy(e.currentTarget, async () => {
         if (!a.icon || a.icon.startsWith('/')) return toast('Icon is already stored locally', 'info');
         const r = await api('POST', '/api/icons/cache', { url: a.icon }); setIcon(r.url); toast('Icon saved locally', 'ok');
