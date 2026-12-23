@@ -2,9 +2,9 @@
 .theme-nord {
   --bg: #2e3440; --bg-2: #3b4252;
   --panel: rgba(59, 66, 82, .78); --panel-border: rgba(216, 222, 233, .09); --panel-blur: 12px;
-  --text: #eceff4; --muted: #a3acbd; --accent: #88c0d0; --accent-2: #b48ead; --on-accent: #2e3440;
-  --accent-rgb: 136 192 208; --accent-2-rgb: 180 142 173;
-  --good: #a3be8c; --bad: #bf616a; --warn: #ebcb8b;
+  --text: #eceff4; --muted: #b4bccb; --accent: #88c0d0; --accent-2: #cfb7cb; --on-accent: #2e3440;
+  --accent-rgb: 136 192 208; --accent-2-rgb: 207 183 203;
+  --good: #a3be8c; --bad: #e0b3b7; --warn: #ebcb8b;
   --radius: 14px; --tile-radius: 22%; --tile-bg: #434c5e; --tile-shadow: 0 4px 12px rgba(0, 0, 0, .22);
   --font: 'Nunito', 'Inter', system-ui, sans-serif; --font-display: 'Nunito', sans-serif; --font-clock: 'Nunito', sans-serif;
   --input-bg: #3b4252; --input-border: #4c566a;
@@ -22,4 +22,4 @@
 .theme-nord .greeting { color: #d8dee9; }
 .theme-nord .modal, .theme-nord .drawer, .theme-nord .search-results, .theme-nord .profile-menu { background: #3b4252; }
 .theme-nord .tile-icon > .letter { color: var(--accent); }
-@media (prefers-reduced-motion: reduce) { .theme-nord .decor span { animation: none !important; } }
+html.reduce-motion .theme-nord .decor span { animation: none !important; }

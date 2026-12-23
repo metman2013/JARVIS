@@ -29,4 +29,4 @@
 .theme-forest .panel-t::before { content: '🌲 '; }
 .theme-forest .modal, .theme-forest .drawer, .theme-forest .search-results, .theme-forest .profile-menu { background: #231f19; }
 @media (max-width: 720px) { .theme-forest .hero-art::before { display: none; } }
-@media (prefers-reduced-motion: reduce) { .theme-forest .decor span { animation: none !important; } }
+html.reduce-motion .theme-forest .decor span { animation: none !important; }

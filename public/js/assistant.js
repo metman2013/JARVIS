@@ -1,6 +1,6 @@
 // "Ask JARVIS": chat panel with preset buttons, free typing and spoken replies.
 // Replies stream from the server (Claude API) and are read aloud with the browser's speech synthesis.
-import { el, svg, ICONS, popover } from './common.js';
+import { el, svg, ICONS, popover, trapFocus, announce } from './common.js';
 import { S } from './dash.js';
 
 const TOOL_LABEL = {
@@ -81,6 +81,7 @@ function presets() {
 function bubble(m) {
   return el('div', { class: `ai-msg ai-${m.role}${m.error ? ' ai-err' : ''}` },
     m.role === 'assistant' && m.content ? el('button', { class: 'ai-replay', title: 'Say it again', onclick: () => { hush(); speak(m.content); } }, svg(ICONS.speaker)) : null,
+    el('span', { class: 'sr-only' }, m.role === 'user' ? 'You said: ' : `${assistantName()}: `),
     el('div', { class: 'ai-text' }, m.content || ''));
 }
 
@@ -88,7 +89,7 @@ function drawLog() {
   if (!ui) return;
   const name = assistantName();
   ui.log.replaceChildren(...(chat.length ? chat.map(bubble) : [el('div', { class: 'ai-hello' },
-    el('div', { class: 'ai-orb big' }, el('i'), el('i'), el('i')),
+    el('div', { class: 'ai-orb big', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
     el('p', {}, S.cfg.theme === 'jarvis' ? `${name} at your service. Pick a question below or type your own.` : `Hi! I’m ${name}. Tap a question below or type your own.`))]));
   ui.log.scrollTop = ui.log.scrollHeight;
 }
@@ -122,29 +123,30 @@ export function closeAssistant() {
   const w = ui.wrap;
   w.classList.remove('open');
   document.removeEventListener('keydown', ui.onKey);
+  ui.release();
   ui = null;
   setTimeout(() => w.remove(), 200);
 }
 
 function build() {
   const name = assistantName();
-  const input = el('textarea', { rows: 1, placeholder: `Ask ${name}…`, maxlength: 2000, enterkeyhint: 'send' });
+  const input = el('textarea', { rows: 1, placeholder: `Ask ${name}…`, 'aria-label': `Question for ${name}`, maxlength: 2000, enterkeyhint: 'send' });
   const sendBtn = el('button', { class: 'ai-send', type: 'submit', title: 'Send' }, svg(ICONS.send));
-  const status = el('span', { class: 'ai-status' });
+  const status = el('span', { class: 'ai-status', role: 'status' });
   const muteBtn = el('button', { class: 'icon-btn', type: 'button' });
-  const drawMute = () => { const on = voiceOn(); muteBtn.replaceChildren(svg(on ? ICONS.speaker : ICONS.mute)); muteBtn.title = on ? 'Spoken replies on (click to mute)' : 'Spoken replies off'; };
+  const drawMute = () => { const on = voiceOn(); muteBtn.replaceChildren(svg(on ? ICONS.speaker : ICONS.mute)); muteBtn.title = on ? 'Spoken replies on (click to mute)' : 'Spoken replies off'; muteBtn.setAttribute('aria-label', 'Spoken replies'); muteBtn.setAttribute('aria-pressed', on ? 'true' : 'false'); };
   muteBtn.onclick = () => { store('ai-voice-on', voiceOn() ? '0' : '1'); if (!voiceOn()) hush(); drawMute(); };
   if (!synth || cfg().voice === false) muteBtn.hidden = true;
   drawMute();
-  const log = el('div', { class: 'ai-log', 'aria-live': 'polite' });
-  const chips = el('div', { class: 'ai-chips' }, presets().map((p) => el('button', { class: 'ai-chip', type: 'button', onclick: () => ask(p) }, p)));
+  const log = el('div', { class: 'ai-log', role: 'log', 'aria-live': 'off', 'aria-label': 'Conversation', tabindex: '0' });
+  const chips = el('div', { class: 'ai-chips', role: 'group', 'aria-label': 'Suggested questions' }, presets().map((p) => el('button', { class: 'ai-chip', type: 'button', onclick: () => ask(p) }, p)));
   const form = el('form', { class: 'ai-form', onsubmit: (e) => { e.preventDefault(); if (busy) { busy.abort(); return; } const q = input.value.trim(); if (q) { input.value = ''; grow(); ask(q); } } }, input, sendBtn);
   const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(120, input.scrollHeight)}px`; };
   input.addEventListener('input', grow);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
-  const root = el('div', { class: 'ai-panel panel', role: 'dialog', 'aria-label': `Ask ${name}` },
-    el('header', { class: 'ai-h' },
-      el('div', { class: 'ai-orb' }, el('i'), el('i'), el('i')),
+  const root = el('div', { class: 'ai-panel panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Ask ${name}`, tabindex: '-1' },
+    el('div', { class: 'ai-h' },
+      el('div', { class: 'ai-orb', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
       el('div', { class: 'ai-title grow' }, el('b', {}, name), status),
       muteBtn,
       synth && cfg().voice !== false ? el('button', { class: 'icon-btn', type: 'button', title: 'Voice', onclick: (e) => voiceMenu(e.currentTarget) }, svg(ICONS.gear)) : null,
@@ -155,7 +157,7 @@ function build() {
   const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.pop')) closeAssistant(); };
   document.addEventListener('keydown', onKey);
   document.body.append(wrap);
-  ui = { wrap, root, log, input, sendBtn, status, chips, onKey };
+  ui = { wrap, root, log, input, sendBtn, status, chips, onKey, release: trapFocus(root) };
   requestAnimationFrame(() => wrap.classList.add('open'));
   drawLog();
 }
@@ -222,6 +224,8 @@ async function ask(q) {
     reply.content = reply.content.trim();
     if (!reply.content) throw new Error('No answer came back.');
     speakProgress(reply.content, true);
+    // Screen readers get the whole reply once (unless it's already being spoken aloud)
+    if (!voiceOn()) announce(`${assistantName()}: ${reply.content}`);
   } catch (e) {
     if (ac.signal.aborted) {
       reply.content = reply.content.trim() ? `${reply.content.trim()} …` : '(stopped)';
@@ -229,6 +233,7 @@ async function ask(q) {
     } else {
       reply.content = e.message || 'Something went wrong.';
       reply.error = true;
+      announce(reply.content, true);
     }
   } finally {
     if (busy === ac) setBusy(null);

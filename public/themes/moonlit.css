@@ -47,4 +47,4 @@
 .theme-moonlit .sb-status:not(:empty)::before { content: '🐈‍⬛ '; }
 .theme-moonlit .modal, .theme-moonlit .drawer, .theme-moonlit .search-results, .theme-moonlit .profile-menu { background: #2a1d3d; }
 .theme-moonlit .briefing { background: rgba(46, 31, 66, .55); border: 1px solid rgba(240, 139, 176, .2); border-radius: 22px; padding: 10px 20px; width: fit-content; }
-@media (prefers-reduced-motion: reduce) { .theme-moonlit .decor span, .theme-moonlit .hero-cat * { animation: none !important; } }
+html.reduce-motion .theme-moonlit .decor span, html.reduce-motion .theme-moonlit .hero-cat * { animation: none !important; }

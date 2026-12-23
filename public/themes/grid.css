@@ -80,4 +80,4 @@
 .theme-grid .modal, .theme-grid .drawer, .theme-grid .search-results, .theme-grid .profile-menu { background: #000a12; border: 1.5px solid rgb(var(--accent-rgb) / .6); box-shadow: 0 0 24px rgb(var(--accent-rgb) / .3); }
 .theme-grid .statusbar { color: var(--accent); letter-spacing: .15em; text-transform: uppercase; }
 @media (max-width: 720px) { .theme-grid .hero-art::before { width: 210px; height: 210px; } .theme-grid .hero-art::after { width: 180px; height: 180px; } }
-@media (prefers-reduced-motion: reduce) { .theme-grid .decor span, .theme-grid .widget::after, .theme-grid .hero-art::before, .theme-grid .hero-art::after { animation: none !important; } }
+html.reduce-motion .theme-grid .decor span, html.reduce-motion .theme-grid .widget::after, html.reduce-motion .theme-grid .hero-art::before, html.reduce-motion .theme-grid .hero-art::after { animation: none !important; }

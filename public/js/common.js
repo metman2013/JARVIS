@@ -19,6 +19,8 @@ export function el(tag, attrs, ...kids) {
     if (c == null || c === false) continue;
     e.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
+  // Icon-only buttons and links: screen readers get the tooltip as the name
+  if ((tag === 'button' || tag === 'a') && attrs && attrs.title && !attrs['aria-label'] && e.childNodes.length && !e.textContent.trim()) e.setAttribute('aria-label', attrs.title.split('\n')[0]);
   return e;
 }
 
@@ -26,8 +28,51 @@ export function el(tag, attrs, ...kids) {
 export function svg(markup) {
   const t = document.createElement('template');
   t.innerHTML = markup.trim();
-  return t.content.firstElementChild;
+  const n = t.content.firstElementChild;
+  // Icons are decoration: the button or label around them carries the words
+  if (n && n.tagName.toLowerCase() === 'svg' && !n.hasAttribute('role') && !n.hasAttribute('aria-label')) { n.setAttribute('aria-hidden', 'true'); n.setAttribute('focusable', 'false'); }
+  return n;
 }
+
+// ------------------------------------------------------------------ accessibility helpers
+export const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),summary';
+const visible = (n) => !!(n.offsetWidth || n.offsetHeight || n.getClientRects().length) && getComputedStyle(n).visibility !== 'hidden';
+// Keep Tab inside a dialog while it's open; give focus back to where it was when it closes.
+export function trapFocus(box) {
+  const before = document.activeElement;
+  const onKey = (e) => {
+    if (e.key !== 'Tab') return;
+    const list = [...box.querySelectorAll(FOCUSABLE)].filter((n) => visible(n) && !n.closest('[inert]'));
+    if (!list.length) { e.preventDefault(); box.focus(); return; }
+    const first = list[0], last = list[list.length - 1];
+    if (!box.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  box.addEventListener('keydown', onKey);
+  return () => {
+    box.removeEventListener('keydown', onKey);
+    if (before && before.isConnected && typeof before.focus === 'function' && (!document.activeElement || document.activeElement === document.body || box.contains(document.activeElement))) before.focus({ preventScroll: true });
+  };
+}
+// Read a short message aloud to screen readers without showing anything.
+let liveN = 0;
+export function announce(msg, urgent = false) {
+  let r = document.getElementById(urgent ? 'sr-alert' : 'sr-status');
+  if (!r) { r = el('div', { id: urgent ? 'sr-alert' : 'sr-status', class: 'sr-only', role: urgent ? 'alert' : 'status', 'aria-live': urgent ? 'assertive' : 'polite' }); document.body.append(r); }
+  // a fresh node each time so repeating the same words is still read
+  r.replaceChildren(el('span', { 'data-n': ++liveN }, msg));
+}
+// Per-device "Reduce motion" (also on automatically when the device asks for it)
+export const reduceMotionPref = () => localStorage.getItem('reduce-motion') || 'auto';
+export function applyReduceMotion() {
+  const v = reduceMotionPref();
+  const on = v === 'on' || (v === 'auto' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  document.documentElement.classList.toggle('reduce-motion', on);
+  return on;
+}
+applyReduceMotion();
+window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', applyReduceMotion);
 
 export async function api(method, url, body, { raw = false, headers = {} } = {}) {
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
@@ -85,17 +130,30 @@ export function toast(msg, type = 'info', ms = 3200, action = null) {
     action ? el('button', { class: 'toast-btn', onclick: () => { hide(); action.run(); } }, action.label) : null);
   box.append(t);
   requestAnimationFrame(() => t.classList.add('show'));
-  setTimeout(hide, ms);
+  // Screen readers hear it too (errors interrupt, the rest waits its turn)
+  announce(action ? `${msg}. ${action.label} button available, press Alt+Z.` : msg, type === 'error');
+  if (action) lastAction = { run: () => { hide(); action.run(); }, t };
+  // Stays while the pointer or keyboard focus is on it, and longer when there's a button to press
+  let timer = setTimeout(hide, action ? Math.max(ms, 10000) : ms);
+  const pause = () => clearTimeout(timer), resume = () => { clearTimeout(timer); timer = setTimeout(hide, 2500); };
+  t.addEventListener('pointerenter', pause); t.addEventListener('pointerleave', resume);
+  t.addEventListener('focusin', pause); t.addEventListener('focusout', resume);
 }
+// Alt+Z presses the button of the newest toast (e.g. Undo) without hunting for it
+let lastAction = null;
+document.addEventListener('keydown', (e) => {
+  if (e.altKey && (e.key === 'z' || e.key === 'Z') && lastAction && lastAction.t.isConnected) { e.preventDefault(); const a = lastAction; lastAction = null; a.run(); }
+});
 
 // Small menu/popover next to an element. items: [{ label, icon, run, danger, sub: [...] }] or a node.
 export function popover(anchor, content, { className = '' } = {}) {
   document.querySelectorAll('.pop').forEach((p) => p.__close && p.__close());
-  const pop = el('div', { class: `pop panel ${className}`, role: 'menu' });
-  const fill = (c) => pop.replaceChildren(...(Array.isArray(c) ? c.filter(Boolean).map((it) => it.node || el('button', {
-    class: `pop-i${it.danger ? ' danger' : ''}${it.disabled ? ' disabled' : ''}`, role: 'menuitem', disabled: it.disabled || null,
+  const isMenu = Array.isArray(content) && content.some((it) => it && !it.node);
+  const pop = el('div', { class: `pop panel ${className}`, role: isMenu ? 'menu' : 'dialog', 'aria-label': anchor.getAttribute('aria-label') || anchor.getAttribute('title') || null });
+  let fill = (c) => pop.replaceChildren(...(Array.isArray(c) ? c.filter(Boolean).map((it) => it.node || el('button', {
+    class: `pop-i${it.danger ? ' danger' : ''}${it.disabled ? ' disabled' : ''}`, role: 'menuitem', disabled: it.disabled || null, 'aria-haspopup': it.sub ? 'menu' : null,
     onclick: (e) => { e.preventDefault(); e.stopPropagation(); if (it.sub) return fill([{ label: '‹ Back', run: () => fill(c), keep: true }, ...it.sub]); if (!it.keep) close(); it.run && it.run(); },
-  }, it.icon ? svg(it.icon) : el('i'), el('span', {}, it.label), it.sub ? el('span', { class: 'pop-more' }, '›') : null)) : [c]));
+  }, it.icon ? svg(it.icon) : el('i'), el('span', {}, it.label), it.sub ? el('span', { class: 'pop-more', 'aria-hidden': 'true' }, '›') : null)) : [c]));
   fill(content);
   document.body.append(pop);
   // place below the anchor, inside the screen
@@ -107,28 +165,51 @@ export function popover(anchor, content, { className = '' } = {}) {
   const below = r.bottom + 8 + ph < window.innerHeight;
   pop.style.top = `${below ? r.bottom + 8 : Math.max(8, r.top - ph - 8)}px`;
   requestAnimationFrame(() => pop.classList.add('open'));
-  const close = () => { pop.remove(); document.removeEventListener('pointerdown', off, true); document.removeEventListener('keydown', esc); window.removeEventListener('scroll', close, true); };
+  // Keyboard: focus goes into the menu, arrows move, Escape returns to where you were
+  const back = document.activeElement;
+  const items = () => [...pop.querySelectorAll(FOCUSABLE)].filter((n) => !n.disabled);
+  const focusFirst = () => { const f = pop.querySelector('.pop-i:not(.disabled)') || items()[0]; if (f) f.focus({ preventScroll: true }); };
+  setTimeout(focusFirst, 0);
+  const fillKeep = fill;
+  fill = (c) => { fillKeep(c); setTimeout(focusFirst, 0); };
+  pop.addEventListener('keydown', (e) => {
+    const list = [...pop.querySelectorAll('.pop-i:not(.disabled)')];
+    const i = list.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (!list.length || (i < 0 && document.activeElement.matches('input,select,textarea'))) return; e.preventDefault(); list[(i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length].focus(); }
+    else if (e.key === 'Home' && list.length && i >= 0) { e.preventDefault(); list[0].focus(); }
+    else if (e.key === 'End' && list.length && i >= 0) { e.preventDefault(); list[list.length - 1].focus(); }
+    else if (e.key === 'Tab') { const all = items(); if (all.length < 2) { e.preventDefault(); return; } const j = all.indexOf(document.activeElement); if (!e.shiftKey && j === all.length - 1) { e.preventDefault(); all[0].focus(); } else if (e.shiftKey && j <= 0) { e.preventDefault(); all[all.length - 1].focus(); } }
+  });
+  const close = () => {
+    const had = pop.contains(document.activeElement);
+    pop.remove(); document.removeEventListener('pointerdown', off, true); document.removeEventListener('keydown', esc); window.removeEventListener('scroll', close, true);
+    if (had && back && back.isConnected && back.focus) back.focus({ preventScroll: true });
+  };
   const off = (e) => { if (!pop.contains(e.target)) close(); };
-  const esc = (e) => { if (e.key === 'Escape') close(); };
+  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   setTimeout(() => { document.addEventListener('pointerdown', off, true); document.addEventListener('keydown', esc); window.addEventListener('scroll', close, true); }, 0);
   pop.__close = close;
   return { root: pop, close, fill };
 }
 
 // Modal dialog. Returns { root, close }.
-export function modal({ title, body, actions = [], className = '', onClose } = {}) {
-  const close = () => { wrap.classList.remove('open'); setTimeout(() => wrap.remove(), 200); document.removeEventListener('keydown', onKey); onClose && onClose(); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  const box = el('div', { class: `modal panel ${className}`, role: 'dialog', 'aria-modal': 'true' },
-    el('header', { class: 'modal-h' }, el('h2', {}, title || ''), el('button', { class: 'icon-btn', title: 'Close', onclick: close }, svg(ICONS.x))),
+export function modal({ title, label, body, actions = [], className = '', onClose } = {}) {
+  let closed = false;
+  const close = () => { if (closed) return; closed = true; wrap.classList.remove('open'); setTimeout(() => wrap.remove(), 200); document.removeEventListener('keydown', onKey); release(); onClose && onClose(); };
+  // Only the top-most dialog answers Escape
+  const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.pop') && [...document.querySelectorAll('.modal-wrap')].pop() === wrap) close(); };
+  const hid = `mh-${newId()}`;
+  const box = el('div', { class: `modal panel ${className}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': title ? hid : null, 'aria-label': title ? null : (label || 'Dialog'), tabindex: '-1' },
+    el('div', { class: 'modal-h' }, el('h2', { id: hid }, title || ''), el('button', { class: 'icon-btn', title: 'Close', onclick: close }, svg(ICONS.x))),
     el('div', { class: 'modal-b' }, body),
-    actions.length ? el('footer', { class: 'modal-f' }, actions) : null);
+    actions.length ? el('div', { class: 'modal-f' }, actions) : null);
   const wrap = el('div', { class: 'modal-wrap', onmousedown: (e) => { if (e.target === wrap) close(); } }, box);
   document.body.append(wrap);
   document.addEventListener('keydown', onKey);
+  const release = trapFocus(box);
   requestAnimationFrame(() => wrap.classList.add('open'));
-  const first = box.querySelector('input:not([type=hidden]):not([type=checkbox]),textarea,select');
-  if (first) setTimeout(() => first.focus(), 50);
+  const first = box.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=color]):not([readonly]),textarea,select');
+  setTimeout(() => { if (box.contains(document.activeElement)) return; (first || box).focus({ preventScroll: !first }); }, 50);
   return { root: box, close };
 }
 

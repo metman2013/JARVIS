@@ -29,4 +29,4 @@
 .theme-ocean .greeting { color: var(--accent-2); font-style: italic; font-family: var(--font-display); }
 .theme-ocean .panel-t { color: var(--accent); }
 .theme-ocean .modal, .theme-ocean .drawer, .theme-ocean .search-results, .theme-ocean .profile-menu { background: #06304f; }
-@media (prefers-reduced-motion: reduce) { .theme-ocean .decor span, .theme-ocean .hero-art::before { animation: none !important; } }
+html.reduce-motion .theme-ocean .decor span, html.reduce-motion .theme-ocean .hero-art::before { animation: none !important; }

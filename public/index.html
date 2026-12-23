@@ -14,11 +14,13 @@
     .people { display: flex; flex-wrap: wrap; gap: 28px; justify-content: center; }
     .person { width: 170px; text-decoration: none; color: var(--text); display: flex; flex-direction: column; align-items: center; gap: 14px; }
     .avatar { width: 150px; height: 150px; border-radius: 26px; display: grid; place-items: center; font-size: 56px; font-weight: 700; transition: transform .2s, box-shadow .2s; border: 3px solid transparent; position: relative; overflow: hidden; }
-    .person:hover .avatar { transform: translateY(-6px); border-color: #fff; }
+    .person:hover .avatar, .person:focus-visible .avatar { transform: translateY(-6px); border-color: #fff; }
+    .person:focus-visible { outline: none; }
+    @media (prefers-reduced-motion: reduce) { .avatar.jarvis::before { animation: none; } .avatar { transition: none; } }
     .avatar.jarvis { background: radial-gradient(circle, #06364a, #01070d 70%); color: #00e5ff; font-family: Orbitron, sans-serif; text-shadow: 0 0 14px #00e5ff; box-shadow: inset 0 0 30px rgba(0,229,255,.35); }
     .avatar.jarvis::before { content: ''; position: absolute; inset: 18px; border-radius: 50%; border: 2px dashed rgba(0,229,255,.5); animation: s 12s linear infinite; }
     @keyframes s { to { transform: rotate(360deg); } }
-    .avatar.floral { background: linear-gradient(135deg, #fde2e8, #f3eaff); color: #e07a9b; font-family: Pacifico, cursive; font-weight: 400; }
+    .avatar.floral { background: linear-gradient(135deg, #fde2e8, #f3eaff); color: #b8436a; font-family: Pacifico, cursive; font-weight: 400; }
     .avatar.floral::after { content: '🐱'; position: absolute; right: 10px; bottom: 6px; font-size: 26px; }
     .avatar.midnight { background: linear-gradient(160deg, #273349, #121826); color: #5aa9ff; }
     .avatar.daylight { background: linear-gradient(160deg, #fff, #dbe4f0); color: #2563eb; }
@@ -29,7 +31,7 @@
   </style>
 </head>
 <body>
-  <div id="app" class="who"></div>
+  <main id="app" class="who"></main>
   <script type="module">
     import { el, api } from '/static/js/common.js';
     const app = document.getElementById('app');
@@ -40,9 +42,9 @@
       app.append(
         el('h1', {}, missing ? 'That page doesn’t exist' : 'Who’s here?'),
         el('div', { class: 'people' }, info.users.map((u) => el('a', { class: 'person', href: `/${u.slug}` },
-          el('div', { class: `avatar ${['jarvis', 'floral', 'midnight', 'daylight'].includes(u.theme) ? u.theme : 'other'}` },
+          el('div', { class: `avatar ${['jarvis', 'floral', 'midnight', 'daylight'].includes(u.theme) ? u.theme : 'other'}`, 'aria-hidden': 'true' },
             u.private ? el('span', { class: 'lock' }, '🔒') : null, (u.name || u.slug).slice(0, 1).toUpperCase()),
-          el('b', {}, u.name), el('span', { class: 'muted small' }, `/${u.slug}`)))),
+          el('b', {}, u.name), el('span', { class: 'muted small' }, `/${u.slug}`), u.private ? el('span', { class: 'sr-only' }, ', private, needs a password') : null))),
         el('div', { class: 'foot' }, `Add pages from any dashboard: Settings → Pages · build ${info.build.number}`));
     } catch (e) { app.append(el('h1', {}, 'Dashboard unavailable'), el('p', {}, e.message)); }
   </script>

@@ -1,4 +1,4 @@
-import { $, $$, el, svg, api, iconSrc, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, clearOfflineCache } from './common.js';
+import { $, $$, el, svg, api, iconSrc, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, clearOfflineCache, trapFocus, reduceMotionPref, applyReduceMotion } from './common.js';
 import { THEME_INFO, FONTS, COLOR_KEYS, toHex, alphaOf, hasCustom, isNight } from './themes.js';
 import { applyTheme, S, save, render, renderApps, reloadWidgets, iconNode, loginModal, loadServices, loadNotices } from './dash.js';
 
@@ -28,6 +28,7 @@ export const SETTINGS_INDEX = [
   ['widgets', 'Notices', 'notices webhook webhooks hook sonarr radarr watchtower grafana alertmanager discord slack ntfy gotify curl quiet hours'],
   ['widgets', 'Amateur radio', 'ham amateur radio solar sunspots propagation band conditions hf vhf aurora sporadic e skip callsign utc ticker arrl news hamqsl n0nbh'],
   ['widgets', 'Ask JARVIS (AI assistant)', 'ai assistant claude anthropic chat ask jarvis talk voice speak spoken conversation questions presets buttons api key model'],
+  ['look', 'Accessibility', 'accessibility a11y ada wcag reduce motion animation ticker keyboard screen reader shortcuts'],
   ['apps', 'Organize', 'sort a-z alphabetical missing icons store icons locally'],
   ['apps', 'Online status dots', 'status dots red green offline online check host overrides caddy'],
   ['apps', 'Docker containers', 'docker add containers labels all apps'],
@@ -67,27 +68,29 @@ export function openSettings(which, focus, alt) {
     const w = drawer.wrap; // keep a reference: the timer must remove this exact overlay
     w.classList.remove('open');
     setTimeout(() => w.remove(), 250);
+    drawer.release();
     drawer = null;
     document.removeEventListener('keydown', onKey);
   };
-  const onKey = (e) => { if (e.key === 'Escape' && !$('.modal-wrap')) close(); };
-  const nav = el('nav', { class: 'tabs' });
+  const onKey = (e) => { if (e.key === 'Escape' && !$('.modal-wrap') && !$('.pop')) close(); };
+  const nav = el('nav', { class: 'tabs', 'aria-label': 'Settings sections' });
   const body = el('div', { class: 'drawer-b' });
-  const find = el('input', { type: 'search', class: 'set-find', placeholder: 'Find a setting…', autocomplete: 'off', spellcheck: 'false' });
+  const find = el('input', { type: 'search', class: 'set-find', placeholder: 'Find a setting…', 'aria-label': 'Find a setting', autocomplete: 'off', spellcheck: 'false' });
   find.addEventListener('input', () => drawFind());
   find.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { const b = drawer.body.querySelector('.find-r'); if (b) b.click(); }
     if (e.key === 'Escape' && find.value) { e.stopPropagation(); find.value = ''; drawFind(); }
   });
-  const aside = el('aside', { class: 'drawer panel' },
-    el('header', { class: 'modal-h' }, el('h2', {}, 'Settings'), el('button', { class: 'icon-btn', onclick: close }, svg(ICONS.x))),
+  const aside = el('div', { class: 'drawer panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'set-h', tabindex: '-1' },
+    el('div', { class: 'modal-h' }, el('h2', { id: 'set-h' }, 'Settings'), el('button', { class: 'icon-btn', title: 'Close settings', onclick: close }, svg(ICONS.x))),
     el('div', { class: 'set-find-w' }, svg(ICONS.search), find), nav, body);
   const wrap = el('div', { class: 'drawer-wrap', onmousedown: (e) => { if (e.target === wrap) close(); } }, aside);
   document.body.append(wrap);
   document.addEventListener('keydown', onKey);
   requestAnimationFrame(() => wrap.classList.add('open'));
-  drawer = { wrap, nav, body, close, find };
+  drawer = { wrap, nav, body, close, find, release: trapFocus(aside) };
   drawTab();
+  if (!focus) setTimeout(() => drawer && drawer.nav.querySelector('.tab.active')?.focus({ preventScroll: true }), 60);
 }
 
 // Search results replace the tab content while the "Find a setting" box has text
@@ -95,7 +98,7 @@ function drawFind() {
   const q = drawer.find.value.trim();
   if (!q) return drawTab();
   const hits = searchSettings(q, 20);
-  drawer.nav.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+  drawer.nav.querySelectorAll('.tab').forEach((b) => { b.classList.remove('active'); b.removeAttribute('aria-current'); });
   drawer.body.replaceChildren(el('div', { class: 'find-list' },
     ...(hits.length ? hits.map((h) => el('button', { class: 'find-r', onclick: () => { drawer.find.value = ''; tab = h.tab; drawTab(); setTimeout(() => focusSection(h.title, h.alt), 30); } },
       el('b', {}, h.title), el('span', { class: 'muted small' }, h.tabName))) : [el('p', { class: 'muted' }, `Nothing matches “${q}”.`)])));
@@ -115,7 +118,9 @@ function focusSection(title, alt) {
 }
 
 function drawTab() {
-  drawer.nav.replaceChildren(...TABS.map(([k, l]) => el('button', { class: `tab${k === tab ? ' active' : ''}`, onclick: () => { tab = k; drawer.find.value = ''; drawTab(); } }, l)));
+  const had = drawer.nav.contains(document.activeElement);
+  drawer.nav.replaceChildren(...TABS.map(([k, l]) => el('button', { class: `tab${k === tab ? ' active' : ''}`, type: 'button', 'aria-current': k === tab ? 'true' : null, onclick: () => { tab = k; drawer.find.value = ''; drawTab(); } }, l)));
+  if (had) drawer.nav.querySelector('.tab.active').focus({ preventScroll: true });
   const fn = { look, widgets, apps, alerts, import: importTab, account, pages }[tab];
   drawer.body.replaceChildren(fn());
   drawer.body.scrollTop = 0;
@@ -135,10 +140,12 @@ function look() {
     const all = [...new Set([...a.backgrounds, ...uploaded])];
     bgList.replaceChildren(...all.map((url) => {
       const on = a.backgrounds.includes(url);
-      return el('div', { class: `bg-thumb${on ? ' on' : ''}`, style: { backgroundImage: `url(${JSON.stringify(url)})` }, title: on ? 'In use — click to remove' : 'Click to use',
+      const nameOf = decodeURIComponent(url.split('/').pop().split('?')[0]).replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ');
+      return el('div', { class: 'bg-thumb-w' }, el('button', { type: 'button', class: `bg-thumb${on ? ' on' : ''}`, style: { backgroundImage: `url(${JSON.stringify(url)})` }, title: on ? 'In use — click to remove' : 'Click to use',
+        'aria-pressed': on ? 'true' : 'false', 'aria-label': `Background picture ${nameOf}`,
         onclick: () => { a.backgrounds = on ? a.backgrounds.filter((x) => x !== url) : [...a.backgrounds, url]; save(); render(); drawBgs(); } },
-        on ? el('span', { class: 'bg-check' }, svg(ICONS.check)) : null,
-        url.startsWith('/uploads/') ? el('button', { class: 'bg-del', title: 'Delete file', onclick: async (e) => {
+        on ? el('span', { class: 'bg-check' }, svg(ICONS.check)) : null),
+        url.startsWith('/uploads/') ? el('button', { class: 'bg-del', title: `Delete the picture ${nameOf}`, onclick: async (e) => {
           e.stopPropagation();
           if (!(await confirmBox('Delete this picture?'))) return;
           await api('DELETE', `/api/u/${S.slug}/uploads?url=${encodeURIComponent(url)}`);
@@ -205,9 +212,10 @@ function look() {
       field('Rotate every', select([[0, 'Random on each visit'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [1440, 'Daily']], a.bgRotateMinutes, change((v) => (a.bgRotateMinutes = +v)))),
       field('Darken', el('input', { type: 'range', min: 0, max: 0.9, step: 0.05, value: a.bgDim, oninput: (e) => { a.bgDim = +e.target.value; document.documentElement.style.setProperty('--bg-dim', a.bgDim); }, onchange: () => save() })),
       field('Blur', el('input', { type: 'range', min: 0, max: 20, step: 1, value: a.bgBlur, oninput: (e) => { a.bgBlur = +e.target.value; document.documentElement.style.setProperty('--bg-blur', `${a.bgBlur}px`); }, onchange: () => save() }))),
+    accessSection(),
     section('Custom CSS',
-      el('p', { class: 'muted small' }, 'Tweak anything live, e.g. :root { --accent: #ff4fd8 }'),
-      el('textarea', { class: 'code', rows: 6, spellcheck: 'false', value: a.customCss, oninput: debounce((e) => { a.customCss = e.target.value; $('#custom-css').textContent = a.customCss; save(); }, 400) })));
+      el('p', { class: 'muted small', id: 'css-hint' }, 'Tweak anything live, e.g. :root { --accent: #ff4fd8 }'),
+      el('textarea', { class: 'code', rows: 6, spellcheck: 'false', 'aria-label': 'Custom CSS', 'aria-describedby': 'css-hint', value: a.customCss, oninput: debounce((e) => { a.customCss = e.target.value; $('#custom-css').textContent = a.customCss; save(); }, 400) })));
 }
 
 // ------------------------------------------------------------------ themes
@@ -217,9 +225,10 @@ const saved = () => S.info.savedThemes || [];
 async function refreshSaved() { try { S.info.savedThemes = await api('GET', '/api/saved-themes'); } catch {} }
 
 function themeCard({ name, desc, sw, on, onclick, onDelete }) {
-  return el('button', { class: `theme-card${on ? ' on' : ''}`, onclick },
-    el('div', { class: 'sw' }, sw.map((c) => el('i', { style: { background: c } }))), el('b', {}, name), el('small', {}, desc),
-    onDelete ? el('span', { class: 'tc-del', title: 'Delete this saved theme', role: 'button', onclick: (e) => { e.stopPropagation(); onDelete(); } }, '×') : null);
+  const card = el('button', { class: `theme-card${on ? ' on' : ''}`, type: 'button', 'aria-pressed': on ? 'true' : 'false', onclick },
+    el('div', { class: 'sw', 'aria-hidden': 'true' }, sw.map((c) => el('i', { style: { background: c } }))), el('b', {}, name), el('small', {}, desc));
+  if (!onDelete) return card;
+  return el('div', { class: 'tc-wrap' }, card, el('button', { class: 'tc-del', type: 'button', title: `Delete the saved theme ${name}`, onclick: (e) => { e.stopPropagation(); onDelete(); } }, '×'));
 }
 function themeSection(redraw) {
   const a = S.cfg.appearance;
@@ -252,13 +261,34 @@ function themeSection(redraw) {
     mine.length ? el('div', { class: 'theme-cards' }, mine) : null);
 }
 
+// Per-device: each phone or computer keeps its own choice
+function accessSection() {
+  return section('Accessibility',
+    field('Motion on this device', select([['auto', 'Follow the device setting'], ['on', 'Reduce motion: no animations or scrolling ticker'], ['off', 'Full motion']], reduceMotionPref(), (v) => { localStorage.setItem('reduce-motion', v); applyReduceMotion(); render(); }),
+      'Calms the theme animations, the clock effects and the radio ticker. Anyone can also change this from the profile menu.'),
+    el('p', { class: 'muted small' }, 'Keyboard: Tab moves between items, Enter opens, the menu key or Shift+F10 on an app shows its actions (move, edit, why it’s offline), Ctrl+K searches, Ctrl+J asks the assistant, Alt+Z presses Undo on the last message, Escape closes.'));
+}
 function customizeSection(redraw) {
   const a = S.cfg.appearance;
   if (!a.themeCustom || typeof a.themeCustom !== 'object') a.themeCustom = {};
   const c = a.themeCustom;
   const showing = S.look && (S.look.theme !== S.cfg.theme || JSON.stringify(S.look.custom || {}) !== JSON.stringify(c));
   const cs = getComputedStyle(document.body);
-  const live = () => applyTheme(S.cfg);
+  // Warn when a colour choice makes text hard to read (WCAG AA: 4.5 to 1 for normal text)
+  const warn = el('p', { class: 'warn small', role: 'status' });
+  const checkContrast = () => {
+    const now = getComputedStyle(document.body);
+    const rgba = (v) => { const d = el('i', { style: `color: ${v}` }); document.body.append(d); const m = getComputedStyle(d).color.match(/[\d.]+/g).map(Number); d.remove(); return [m[0], m[1], m[2], m[3] ?? 1]; };
+    const over = (f, b) => [0, 1, 2].map((i) => f[i] * f[3] + b[i] * (1 - f[3]));
+    const lumi = (x) => { const q = x.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; };
+    const ratio = (x, y) => { const p = lumi(x), q = lumi(y); return (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05); };
+    const bg = rgba(now.getPropertyValue('--bg')), panel = over(rgba(now.getPropertyValue('--panel')), bg);
+    const bad = [['Text', '--text'], ['Faded text', '--muted'], ['Accent', '--accent']].filter(([, v]) => ratio(over(rgba(now.getPropertyValue(v)), panel), panel) < 4.5).map(([n]) => n);
+    warn.textContent = bad.length ? `Hard to read: ${bad.join(', ').toLowerCase()} doesn’t stand out enough from the panels. Pick a lighter or darker shade so everyone can read it.` : '';
+    warn.hidden = !bad.length;
+  };
+  const live = () => { applyTheme(S.cfg); checkContrast(); };
+  setTimeout(checkContrast, 0);
   const commit = debounce(() => save(), 500);
   const rows = COLOR_KEYS.map(([k, label, prop]) => {
     const inp = el('input', { type: 'color', value: c[k] || toHex(cs.getPropertyValue(prop)) });
@@ -275,7 +305,7 @@ function customizeSection(redraw) {
     return el('label', { class: 'field' }, el('span', { class: 'field-l' }, label, ' ', out), inp);
   };
   const panelAlpha = slider('Panel see-through', 'panelAlpha', 0.2, 1, 0.02, +alphaOf(cs.getPropertyValue('--panel')).toFixed(2), '', () => { if (!c.panel) c.panel = toHex(cs.getPropertyValue('--panel')); });
-  const nameIn = el('input', { placeholder: 'e.g. Sunset Blossom', maxlength: 40, value: (saved().find((x) => x.id === a.savedTheme) || {}).name || '' });
+  const nameIn = el('input', { placeholder: 'e.g. Sunset Blossom', 'aria-label': 'Name for the saved theme', maxlength: 40, value: (saved().find((x) => x.id === a.savedTheme) || {}).name || '' });
   const saveAs = async () => {
     const name = nameIn.value.trim();
     if (!name) { nameIn.focus(); return toast('Give the theme a name first', 'error'); }
@@ -288,6 +318,7 @@ function customizeSection(redraw) {
     el('p', { class: 'muted small' }, `Start from ${themeName(S.cfg.theme)} and make it yours. Changes show as you go.`),
     showing ? el('p', { class: 'warn small' }, 'Day/night switching is showing a different theme right now, so you won’t see these changes until it switches back.') : null,
     el('div', { class: 'ce-grid' }, rows),
+    warn,
     c.bg || c.bg2 ? el('p', { class: 'muted small' }, 'A new background colour replaces the theme’s background pattern. Reset both background colours to bring it back.') : null,
     panelAlpha,
     field('Font', select(FONTS, c.font || '', (v) => { if (v) c.font = v; else delete c.font; live(); save(); })),
@@ -360,10 +391,10 @@ function widgets() {
   // calendar feeds
   const feeds = el('div', { class: 'feeds' });
   const drawFeeds = () => feeds.replaceChildren(...w.calendar.feeds.map((f, i) => el('div', { class: 'feed' },
-    el('input', { type: 'color', value: f.color || '#00e5ff', onchange: (e) => { f.color = e.target.value; save(); reloadWidgets(); } }),
-    el('input', { class: 'feed-name', value: f.name, placeholder: 'Name', onchange: (e) => { f.name = e.target.value; save(); reloadWidgets(); } }),
-    el('input', { class: 'feed-url', value: f.url, placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics', onchange: (e) => { f.url = e.target.value.trim(); save(); reloadWidgets(); } }),
-    el('button', { class: 'icon-btn tiny', title: 'Remove', onclick: () => { w.calendar.feeds.splice(i, 1); save(); drawFeeds(); reloadWidgets(); } }, svg(ICONS.x)))));
+    el('input', { type: 'color', 'aria-label': `Colour for ${f.name || 'this calendar'}`, value: f.color || '#00e5ff', onchange: (e) => { f.color = e.target.value; save(); reloadWidgets(); } }),
+    el('input', { class: 'feed-name', 'aria-label': 'Calendar name', value: f.name, placeholder: 'Name', onchange: (e) => { f.name = e.target.value; save(); reloadWidgets(); } }),
+    el('input', { class: 'feed-url', 'aria-label': 'Calendar address (iCal link)', value: f.url, placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics', onchange: (e) => { f.url = e.target.value.trim(); save(); reloadWidgets(); } }),
+    el('button', { class: 'icon-btn tiny', title: `Remove ${f.name || 'this calendar'}`, onclick: () => { w.calendar.feeds.splice(i, 1); save(); drawFeeds(); reloadWidgets(); } }, svg(ICONS.x)))));
   drawFeeds();
 
   return el('div', {},
@@ -495,7 +526,7 @@ function noticesSection(w, side) {
   const list = el('div', { class: 'hook-list' }, el('div', { class: 'muted small' }, 'Loading…'));
   const apply = () => { save(); render(); };
   const urlRow = (label, u) => el('div', { class: 'hook-url' }, el('span', { class: 'muted small' }, label),
-    el('input', { value: u, readonly: true, onfocus: (e) => e.target.select() }), el('button', { class: 'btn small', onclick: () => copyText(u) }, 'Copy'));
+    el('input', { value: u, readonly: true, 'aria-label': label || 'Webhook address', onfocus: (e) => e.target.select() }), el('button', { class: 'btn small', onclick: () => copyText(u) }, 'Copy'));
   const draw = async () => {
     let hooks;
     try { hooks = await api('GET', `/api/u/${S.slug}/hooks`); } catch (e) { return list.replaceChildren(el('div', { class: 'err small' }, e.message)); }
@@ -519,7 +550,7 @@ function noticesSection(w, side) {
   };
   draw();
   let srcSel = 'kuma';
-  const nameIn = el('input', { value: HOOK_SOURCES.kuma[0], placeholder: 'Name' });
+  const nameIn = el('input', { value: HOOK_SOURCES.kuma[0], placeholder: 'Name', 'aria-label': 'Webhook name' });
   const add = async (btn) => {
     btn.disabled = true;
     try {
@@ -540,13 +571,13 @@ function noticesSection(w, side) {
       side(nt)),
     toggle('Quiet hours: only errors are pushed', !!q.enabled, (v) => { q.enabled = v; save(); }),
     el('div', { class: 'inline quiet-row' }, el('span', { class: 'muted small' }, 'from'),
-      el('input', { type: 'time', value: q.from, onchange: (e) => { q.from = e.target.value; save(); } }),
+      el('input', { type: 'time', 'aria-label': 'Quiet hours start', value: q.from, onchange: (e) => { q.from = e.target.value; save(); } }),
       el('span', { class: 'muted small' }, 'to'),
-      el('input', { type: 'time', value: q.to, onchange: (e) => { q.to = e.target.value; save(); } })),
+      el('input', { type: 'time', 'aria-label': 'Quiet hours end', value: q.to, onchange: (e) => { q.to = e.target.value; save(); } })),
     el('h4', { class: 'sub-h' }, 'Webhooks'),
     list,
     el('div', { class: 'hook-add' },
-      select(Object.entries(HOOK_SOURCES).map(([k, v]) => [k, v[0]]), srcSel, (v) => { if (nameIn.value === HOOK_SOURCES[srcSel][0] || !nameIn.value.trim()) nameIn.value = HOOK_SOURCES[v][0]; srcSel = v; }),
+      ((n) => { n.setAttribute('aria-label', 'Sending app'); return n; })(select(Object.entries(HOOK_SOURCES).map(([k, v]) => [k, v[0]]), srcSel, (v) => { if (nameIn.value === HOOK_SOURCES[srcSel][0] || !nameIn.value.trim()) nameIn.value = HOOK_SOURCES[v][0]; srcSel = v; })),
       nameIn,
       el('button', { class: 'btn small primary', onclick: (e) => add(e.currentTarget) }, svg(ICONS.plus), 'Add webhook')));
 }

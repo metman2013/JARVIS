@@ -180,6 +180,24 @@ Open it with the chat button in the header or **Ctrl+J**. You can also type a qu
 - **Cost:** with Claude Opus 5.5 (the default) a question costs a few cents, and a briefing that checks several things costs a little more. Sonnet 5.5 costs about half as much and Haiku 5.5 well under a cent. Settings shows this month's questions and an estimated cost. A daily question limit (100 to start) guards against surprises.
 - **Privacy:** questions, and the dashboard data a question looks up, are sent to Anthropic's API to produce the answer. Nothing is sent until someone asks. The conversation is kept in that browser tab only, and Start over clears it.
 
+## Accessibility
+
+The dashboard targets **WCAG 2.1 level AA**, the standard ADA compliance is usually measured against. Every screen (all 12 themes, settings, dialogs, the assistant and the phone layout) is checked with the axe-core scanner and passes with no violations.
+
+- **Keyboard:** everything works without a mouse. Press Tab and the first stop is **Skip to main content**. Every theme shows a clear focus ring. Dialogs and Settings keep Tab inside until they close, then put focus back where you were.
+- **No dragging needed:** on an app, the menu key or **Shift+F10** opens its actions: move earlier/later, move to a folder, edit, and "Why is it offline?". In edit mode each widget has a **Move or resize** button (move up/down, switch column, taller/shorter, wider/narrower column).
+- **Shortcuts:** Ctrl+K search, Ctrl+J Ask JARVIS, Alt+Z presses Undo on the last message, Escape closes.
+- **Screen readers:**
+  - Icon buttons, fields and dialogs all have names.
+  - Status dots are also read as "online", "offline" or "needs attention".
+  - Apps going down or coming back, messages and assistant replies are announced.
+  - The page has proper headings and landmarks.
+- **Colour:** every theme's text and accent colours meet the 4.5:1 contrast minimum. The theme editor warns you when a custom colour would make text hard to read. Warning dots are diamonds, offline dots are circles, so the colour isn't the only signal.
+- **Motion:** the radio ticker has a pause button and stops while hovered or focused. **Reduce motion** (in the profile menu for anyone, or Settings → Look → Accessibility) turns off animations and the boot sequence on that device. It's on automatically when the device asks for reduced motion.
+- **Zoom:** pages reflow down to 320px wide (400% zoom) without sideways scrolling, and pinch-zoom is never blocked.
+
+Automated checks can't catch everything. If someone who relies on a screen reader or switch access uses the dashboard, their feedback is the real test.
+
 ## Development
 
 ```bash

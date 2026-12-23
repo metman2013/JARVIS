@@ -2,8 +2,8 @@
 .theme-festive {
   --bg: #0f2a1c; --bg-2: #173826;
   --panel: rgba(16, 44, 30, .72); --panel-border: rgba(244, 211, 94, .25); --panel-blur: 10px;
-  --text: #fff8ec; --muted: #c3cfb4; --accent: #e63946; --accent-2: #f4d35e; --on-accent: #fff;
-  --accent-rgb: 230 57 70; --accent-2-rgb: 244 211 94;
+  --text: #fff8ec; --muted: #c3cfb4; --accent: #ff6b75; --accent-2: #f4d35e; --on-accent: #1b0a0c;
+  --accent-rgb: 255 107 117; --accent-2-rgb: 244 211 94;
   --good: #7ddc8e; --bad: #ff6b6b; --warn: #f4d35e;
   --radius: 18px; --tile-radius: 24%; --tile-bg: rgba(255, 255, 255, .07); --tile-shadow: 0 6px 18px rgba(0, 0, 0, .35);
   --font: 'Nunito', 'Inter', system-ui, sans-serif; --font-display: 'Mountains of Christmas', 'Lora', serif; --font-clock: 'Lora', Georgia, serif;
@@ -36,4 +36,4 @@
 .theme-festive .btn.primary { background: var(--accent); border: 0; }
 .theme-festive .modal, .theme-festive .drawer, .theme-festive .search-results, .theme-festive .profile-menu { background: #12301f; }
 @media (max-width: 720px) { .theme-festive .hero-art::before { display: none; } }
-@media (prefers-reduced-motion: reduce) { .theme-festive .decor span { animation: none !important; } }
+html.reduce-motion .theme-festive .decor span { animation: none !important; }

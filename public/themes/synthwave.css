@@ -34,4 +34,4 @@
 .theme-synthwave .tile:hover .tile-icon { box-shadow: 0 0 22px rgba(255, 79, 216, .7); }
 .theme-synthwave .modal, .theme-synthwave .drawer, .theme-synthwave .search-results, .theme-synthwave .profile-menu { background: #1d0a3a; }
 @media (max-width: 720px) { .theme-synthwave .decor .d2 { width: 200px; height: 200px; } }
-@media (prefers-reduced-motion: reduce) { .theme-synthwave .decor span { animation: none !important; } }
+html.reduce-motion .theme-synthwave .decor span { animation: none !important; }

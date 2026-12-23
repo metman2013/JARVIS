@@ -34,4 +34,4 @@
 .theme-terminal .btn, .theme-terminal .icon-btn, .theme-terminal input, .theme-terminal select, .theme-terminal textarea { border-radius: 0; }
 .theme-terminal .btn.primary { background: var(--accent); color: var(--on-accent); text-shadow: none; }
 .theme-terminal .modal, .theme-terminal .drawer, .theme-terminal .search-results, .theme-terminal .profile-menu { background: #031208; }
-@media (prefers-reduced-motion: reduce) { .theme-terminal .decor span, .theme-terminal .time::after { animation: none !important; } }
+html.reduce-motion .theme-terminal .decor span, html.reduce-motion .theme-terminal .time::after { animation: none !important; }

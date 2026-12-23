@@ -66,7 +66,7 @@ export function customCss(theme, c) {
     if (!hexRe.test(c[k] || '')) continue;
     if (k === 'panel') { const [r, g, b] = rgbOf(c.panel); v.push(`--panel: rgba(${r}, ${g}, ${b}, ${c.panelAlpha ?? 0.7})`); continue; }
     v.push(`${prop}: ${c[k]}`);
-    if (k === 'accent') { v.push(`--accent-rgb: ${rgbOf(c.accent).join(' ')}`, `--on-accent: ${lum(c.accent) > 0.45 ? '#0b0f17' : '#ffffff'}`); }
+    if (k === 'accent') { v.push(`--accent-rgb: ${rgbOf(c.accent).join(' ')}`, `--on-accent: ${lum(c.accent) > 0.19 ? '#0b0f17' : '#ffffff'}` /* whichever reads better (WCAG contrast) */); }
     if (k === 'accent2') v.push(`--accent-2-rgb: ${rgbOf(c.accent2).join(' ')}`);
   }
   if (c.font) { const s = FONT_STACK(c.font); v.push(`--font: ${s}`, `--font-display: ${s}`, `--font-clock: ${s}`); }

@@ -2,7 +2,9 @@
 .theme-daylight {
   --bg: #eef2f7; --bg-2: #ffffff;
   --panel: rgba(255, 255, 255, .78); --panel-border: rgba(15, 23, 42, .08);
-  --text: #0f172a; --muted: #64748b; --accent: #2563eb; --accent-2: #0ea5e9; --on-accent: #fff;
+  --text: #0f172a; --muted: #5b6b80; --accent: #2563eb; --accent-2: #0369a1; --on-accent: #fff;
+  --good: #166e38; --bad: #b91c1c; --warn: #a14a07;
+  --accent-rgb: 37 99 235; --accent-2-rgb: 3 105 161;
   --tile-bg: #ffffff; --tile-shadow: 0 6px 16px rgba(15, 23, 42, .12);
   --input-bg: #f8fafc; --input-border: #dbe2ea;
 }

@@ -1,4 +1,4 @@
-import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo, popover, registerApp, isOffline, isInstalled, canInstall, installApp, clearOfflineCache } from './common.js';
+import { $, $$, el, svg, api, iconSrc, safeUrl, fmtBytes, fmtUptime, debounce, newId, toast, modal, confirmBox, field, toggle, select, pickFile, ICONS, weatherInfo, popover, announce, applyReduceMotion, registerApp, isOffline, isInstalled, canInstall, installApp, clearOfflineCache } from './common.js';
 import { openSettings, searchSettings } from './settings.js';
 import { shouldRunWizard, runWizard } from './wizard.js';
 import { currentLook, customCss, barColor } from './themes.js';
@@ -197,15 +197,15 @@ export function render() {
   for (const col of [left, right]) col.sort((x, y) => rank(x) - rank(y));
   const dragCols = S.editing && S.me.canEdit && !window.matchMedia('(max-width: 720px)').matches;
   const colNode = (side, list) => (list.length || dragCols
-    ? el('aside', { class: `col col-${side}${list.length ? '' : ' col-empty'}`, 'data-side': side }, list.length ? list : el('div', { class: 'col-drop muted small' }, 'Drag a widget here'),
-      dragCols && list.length ? el('div', { class: 'col-resize', title: 'Drag to change the column width · double-click for automatic', onpointerdown: (e) => colResize(e, side), ondblclick: () => { if (a.colWidth) delete a.colWidth[side]; save(); render(); } }) : null)
+    ? el('aside', { class: `col col-${side}${list.length ? '' : ' col-empty'}`, 'data-side': side, 'aria-label': side === 'left' ? 'Widgets, left column' : 'Widgets, right column' }, list.length ? list : el('div', { class: 'col-drop muted small' }, 'Drag a widget here'),
+      dragCols && list.length ? el('div', { class: 'col-resize', 'aria-hidden': 'true', title: 'Drag to change the column width · double-click for automatic', onpointerdown: (e) => colResize(e, side), ondblclick: () => { if (a.colWidth) delete a.colWidth[side]; save(); render(); } }) : null)
     : null);
   const cw = a.colWidth || {};
 
   const tabs = a.phoneLayout !== 'scroll';
   document.body.classList.toggle('phone-tabs', tabs && (left.length + right.length) > 0);
   const hasL = left.length || dragCols, hasR = right.length || dragCols;
-  const layout = el('main', { class: `layout${hasL ? '' : ' no-left'}${hasR ? '' : ' no-right'}${dragCols ? ' widget-drag' : ''}`, 'data-view': 'home',
+  const layout = el('main', { id: 'main', tabindex: '-1', class: `layout${hasL ? '' : ' no-left'}${hasR ? '' : ' no-right'}${dragCols ? ' widget-drag' : ''}`, 'data-view': 'home',
     style: [cw.left ? `--cl: ${cw.left}px` : '', cw.right ? `--cr: ${cw.right}px` : ''].filter(Boolean).join('; ') || null },
     colNode('left', left),
     el('section', { class: 'center' }, el('div', { class: 'hero-row' }, hero(), S.cfg.appearance.briefing !== false ? el('div', { class: 'briefing', id: 'briefing' }) : null), el('div', { id: 'suggest' }), el('div', { class: 'apps-grid', id: 'apps' })),
@@ -223,7 +223,7 @@ function topbar() {
   const canEdit = S.me.canEdit;
   return el('header', { class: 'topbar' },
     el('div', { class: 'brand' },
-      el('div', { class: 'brand-title' }, a.title || S.cfg.name),
+      el('div', { class: 'brand-title', role: 'heading', 'aria-level': '1' }, a.title || S.cfg.name),
       a.subtitle ? el('div', { class: 'brand-sub' }, a.subtitle) : null),
     S.cfg.widgets.search.enabled ? searchBox() : el('div'),
     el('div', { class: 'top-actions' },
@@ -241,28 +241,49 @@ function topbar() {
 
 // ---- profile switcher: avatar of the current page, opens a menu of all pages
 const initial = (u) => (u.name || u.slug || '?').trim().slice(0, 1).toUpperCase();
-const avatar = (u, cls = '') => el('span', { class: `pav t-${u.theme} ${cls}` }, initial(u));
+const avatar = (u, cls = '') => el('span', { class: `pav t-${u.theme} ${cls}`, 'aria-hidden': 'true' }, initial(u));
 function profileButton() {
   const me = { name: S.cfg.name, slug, theme: S.cfg.theme };
-  const btn = el('button', { class: 'profile-btn', title: `${S.cfg.name} — switch profile`, 'aria-haspopup': 'menu' }, avatar(me));
+  const btn = el('button', { class: 'profile-btn', title: `${S.cfg.name} — switch profile`, 'aria-label': `${S.cfg.name}: switch profile`, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, avatar(me));
   btn.addEventListener('click', (e) => { e.stopPropagation(); toggleProfileMenu(btn); });
   return el('div', { class: 'profile-wrap' }, btn);
 }
 function toggleProfileMenu(btn) {
   const existing = $('.profile-menu');
-  if (existing) { existing.remove(); return; }
+  if (existing) { existing.__close(); return; }
   const users = (S.info && S.info.users) || [];
-  const menu = el('div', { class: 'profile-menu panel', role: 'menu' },
-    el('div', { class: 'pm-h muted small' }, 'Switch profile'),
-    users.map((u) => el('a', { class: `pm-item${u.slug === slug ? ' current' : ''}`, href: `/${u.slug}`, role: 'menuitem' },
+  const rm = document.documentElement.classList.contains('reduce-motion');
+  const menu = el('div', { class: 'profile-menu panel', role: 'menu', 'aria-label': 'Profiles' },
+    el('div', { class: 'pm-h muted small', role: 'presentation' }, 'Switch profile'),
+    users.map((u) => el('a', { class: `pm-item${u.slug === slug ? ' current' : ''}`, href: `/${u.slug}`, role: 'menuitem', 'aria-current': u.slug === slug ? 'page' : null },
       avatar(u, 'small'), el('span', { class: 'grow' }, el('b', {}, u.name), el('span', { class: 'muted small' }, ` /${u.slug}`)),
+      u.private ? el('span', { class: 'sr-only' }, ', private') : null,
       u.private ? svg(ICONS.lock) : null, u.slug === slug ? svg(ICONS.check) : null)),
-    el('a', { class: 'pm-item pm-all', href: '/' }, svg(ICONS.grid), el('span', {}, 'All profiles')),
-    !isInstalled() ? el('button', { class: 'pm-item pm-all', onclick: () => { menu.remove(); installPrompt(); } }, svg(ICONS.install), el('span', {}, 'Install as app')) : null);
+    el('a', { class: 'pm-item pm-all', href: '/', role: 'menuitem' }, svg(ICONS.grid), el('span', {}, 'All profiles')),
+    el('button', { class: 'pm-item pm-all', role: 'menuitemcheckbox', 'aria-checked': rm ? 'true' : 'false', onclick: () => {
+      localStorage.setItem('reduce-motion', rm ? 'off' : 'on'); applyReduceMotion(); close(true); render();
+      toast(rm ? 'Animations on for this device' : 'Animations reduced on this device', 'ok');
+    } }, svg(ICONS.pulse), el('span', {}, 'Reduce motion'), rm ? svg(ICONS.check) : null),
+    !isInstalled() ? el('button', { class: 'pm-item pm-all', role: 'menuitem', onclick: () => { close(); installPrompt(); } }, svg(ICONS.install), el('span', {}, 'Install as app')) : null);
   btn.parentElement.append(menu);
-  const off = (e) => { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('click', off); document.removeEventListener('keydown', esc); } };
-  const esc = (e) => { if (e.key === 'Escape') off({ target: document.body }); };
-  setTimeout(() => { document.addEventListener('click', off); document.addEventListener('keydown', esc); }, 0);
+  btn.setAttribute('aria-expanded', 'true');
+  const items = () => [...menu.querySelectorAll('.pm-item')];
+  const close = (refocus) => {
+    menu.remove(); btn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('click', off); document.removeEventListener('keydown', esc);
+    if (refocus) { const b = $('.profile-btn'); if (b) b.focus(); }
+  };
+  menu.__close = () => close(false);
+  const off = (e) => { if (!menu.contains(e.target)) close(false); };
+  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(true); } };
+  menu.addEventListener('keydown', (e) => {
+    const l = items(), i = l.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); l[(i + (e.key === 'ArrowDown' ? 1 : l.length - 1)) % l.length].focus(); }
+    else if (e.key === 'Home') { e.preventDefault(); l[0].focus(); }
+    else if (e.key === 'End') { e.preventDefault(); l[l.length - 1].focus(); }
+    else if (e.key === 'Tab') close(false);
+  });
+  setTimeout(() => { document.addEventListener('click', off); document.addEventListener('keydown', esc); (menu.querySelector('.pm-item.current') || items()[0]).focus(); }, 0);
 }
 
 // Install as an app: Chrome gives us a prompt; otherwise explain the browser menu route.
@@ -533,8 +554,9 @@ const WIDGET_SECTION = { weather: 'Weather', calendar: 'Calendar', stats: 'Serve
 function panel(key, title, body) {
   const ht = S.cfg.widgets[key] && +S.cfg.widgets[key].height;
   return el('section', { class: `panel widget widget-${key}${ht ? ' sized' : ''}`, id: `w-${key}`, style: ht ? `--wh: ${ht}px` : null },
-    S.editing && S.me.canEdit ? el('div', { class: 'w-resize', title: 'Drag to change the height · double-click for automatic', onpointerdown: (e) => widgetResize(e, key), ondblclick: () => { delete S.cfg.widgets[key].height; save(); render(); } }) : null,
-    el('header', { class: 'panel-h', onpointerdown: (e) => widgetDrag(e, key) }, el('span', { class: 'panel-t' }, title), el('span', { class: 'panel-x' }),
+    S.editing && S.me.canEdit ? el('div', { class: 'w-resize', 'aria-hidden': 'true', title: 'Drag to change the height · double-click for automatic', onpointerdown: (e) => widgetResize(e, key), ondblclick: () => { delete S.cfg.widgets[key].height; save(); render(); } }) : null,
+    el('header', { class: 'panel-h', onpointerdown: (e) => widgetDrag(e, key) }, el('span', { class: 'panel-t', role: 'heading', 'aria-level': '2' }, title), el('span', { class: 'panel-x' }),
+      S.editing && S.me.canEdit ? el('button', { class: 'panel-gear', title: `Move or resize ${title}`, onclick: (e) => widgetMoveMenu(e.currentTarget, key) }, svg(ICONS.grid)) : null,
       S.me.canEdit ? el('button', { class: 'panel-gear', title: `${title} settings`, 'aria-label': `${title} settings`, onclick: () => openSettings('widgets', WIDGET_SECTION[key]) }, svg(ICONS.gear)) : null),
     el('div', { class: 'panel-b' }, body));
 }
@@ -572,6 +594,42 @@ function colResize(e, side) {
     handle.classList.remove('on');
     if (wv) { S.cfg.appearance.colWidth = { ...(S.cfg.appearance.colWidth || {}), [side]: wv }; save(); render(); }
   });
+}
+// ---- the same moves without dragging (keyboard, switch access, one finger)
+function widgetMoveMenu(btn, key) {
+  const w = S.cfg.widgets, a = S.cfg.appearance;
+  const cols = () => { const c = { left: [], right: [] }; for (const col of $$('.layout .col')) c[col.dataset.side] = [...col.querySelectorAll(':scope > .widget')].map((n) => n.id.replace(/^w-/, '')); return c; };
+  const commit = (c, msg) => {
+    for (const side of ['left', 'right']) for (const k of c[side]) if (w[k]) w[k].side = side;
+    const list = [...c.left, ...c.right], prev = Array.isArray(a.widgetOrder) ? a.widgetOrder : [];
+    a.widgetOrder = [...list, ...prev.filter((k) => !list.includes(k))];
+    save(); render(); announce(msg);
+    setTimeout(() => { const b = $(`#w-${key} .panel-gear`); if (b) b.focus(); }, 30);
+  };
+  const c = cols(), side = c.left.includes(key) ? 'left' : 'right', i = c[side].indexOf(key), other = side === 'left' ? 'right' : 'left';
+  const title = btn.closest('.widget').querySelector('.panel-t').textContent;
+  const height = (d) => () => {
+    const node = $(`#w-${key}`), cur = +w[key].height || Math.round(node.getBoundingClientRect().height);
+    if (d) w[key].height = Math.min(1600, Math.max(110, cur + d)); else delete w[key].height;
+    save(); render(); announce(d ? `${title} is now ${w[key].height} pixels tall` : `${title} height is automatic`);
+    setTimeout(() => { const b = $(`#w-${key} .panel-gear`); if (b) b.focus(); }, 30);
+  };
+  const width = (d) => () => {
+    const cw = { ...(a.colWidth || {}) }, col = $(`.layout .col-${side}`);
+    cw[side] = Math.min(640, Math.max(220, (cw[side] || Math.round(col.getBoundingClientRect().width)) + d));
+    a.colWidth = cw; save(); render(); announce(`${side} column is ${cw[side]} pixels wide`);
+  };
+  popover(btn, [
+    { node: el('div', { class: 'pop-h' }, title) },
+    i > 0 ? { label: 'Move up', icon: ICONS.chevL, run: () => { c[side].splice(i, 1); c[side].splice(i - 1, 0, key); commit(c, `${title} moved up`); } } : null,
+    i < c[side].length - 1 ? { label: 'Move down', icon: ICONS.chevR, run: () => { c[side].splice(i, 1); c[side].splice(i + 1, 0, key); commit(c, `${title} moved down`); } } : null,
+    { label: `Move to the ${other} column`, icon: ICONS.grid, run: () => { c[side].splice(i, 1); c[other].push(key); commit(c, `${title} moved to the ${other} column`); } },
+    { label: 'Taller', icon: ICONS.plus, run: height(60) },
+    { label: 'Shorter', icon: ICONS.x, run: height(-60) },
+    w[key].height ? { label: 'Automatic height', icon: ICONS.refresh, run: height(0) } : null,
+    { label: 'Wider column', icon: ICONS.chevR, run: width(40) },
+    { label: 'Narrower column', icon: ICONS.chevL, run: width(-40) },
+  ]);
 }
 // ---- drag widgets by their title bar in edit mode: reorder, or move to the other column
 function widgetDrag(e, key) {
@@ -987,12 +1045,26 @@ const showTicker = (h) => h.enabled && (h.ticker !== false || (h.news && h.newsT
 function hamTickerBar() {
   const h = S.cfg.widgets.ham || {};
   if (!showTicker(h)) return null;
-  return el('div', { class: 'ham-ticker', id: 'ham-ticker' },
+  const paused = localStorage.getItem('ticker-paused') === '1';
+  const pauseBtn = el('button', { class: 'ht-pause', type: 'button', 'aria-pressed': paused ? 'true' : 'false', title: paused ? 'Play the ticker' : 'Pause the ticker' }, svg(paused ? PLAY : PAUSE));
+  pauseBtn.onclick = () => {
+    const on = pauseBtn.getAttribute('aria-pressed') !== 'true';
+    localStorage.setItem('ticker-paused', on ? '1' : '0');
+    $('#ham-ticker').classList.toggle('paused', on);
+    pauseBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    pauseBtn.title = on ? 'Play the ticker' : 'Pause the ticker';
+    pauseBtn.setAttribute('aria-label', pauseBtn.title);
+    pauseBtn.replaceChildren(svg(on ? PLAY : PAUSE));
+  };
+  return el('div', { class: `ham-ticker${paused ? ' paused' : ''}`, id: 'ham-ticker', role: 'region', 'aria-label': 'Amateur radio ticker' },
+    pauseBtn,
     el('div', { class: 'ht-id' },
       h.callsign ? el('span', { class: 'ht-call' }, h.callsign.toUpperCase()) : null,
       el('span', { class: 'ht-utc-l' }, 'UTC'), el('span', { class: 'ham-utc ht-utc' }, '--:--')),
     el('div', { class: 'ht-lines' }));
 }
+const PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
+const PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5v14l12-7z"/></svg>';
 const seg = (text, cls = '') => el('span', { class: `hs ${cls}` }, text);
 const rated = (r) => `hr-${r || 'plain'}`;
 // The propagation ticker as groups of coloured pieces, showing only what's chosen (same order as the banner)
@@ -1012,6 +1084,7 @@ function marquee(cls, lead, items, speed) {
   const run = el('div', { class: 'ht-run' }, items);
   track.append(run, run.cloneNode(true));
   track.lastChild.setAttribute('aria-hidden', 'true');
+  track.lastChild.inert = true; // the copy is only there for the endless scroll
   const line = el('div', { class: `ht-line ${cls}` }, lead, el('div', { class: 'ht-view' }, track));
   requestAnimationFrame(() => { const w = run.offsetWidth; if (w) track.style.animationDuration = `${Math.max(20, w / speed)}s`; });
   return line;
@@ -1108,7 +1181,7 @@ function phoneNav(shown) {
   if (items.length < 2) return null;
   return el('nav', { class: 'phone-nav', 'aria-label': 'Sections' }, items.map(([k, label, ic]) => el('button', {
     class: 'pn-b', 'data-view': k, onclick: () => setView(k),
-  }, el('span', { class: 'pn-ic' }, svg(ICONS[ic] || ICONS.grid), el('i', { class: 'pn-badge' })), el('span', { class: 'pn-l' }, k === 'services' ? (S.cfg.widgets.services.title || label) : label))));
+  }, el('span', { class: 'pn-ic' }, svg(ICONS[ic] || ICONS.grid), el('i', { class: 'pn-badge', 'aria-hidden': 'true' })), el('span', { class: 'pn-l' }, k === 'services' ? (S.cfg.widgets.services.title || label) : label))));
 }
 function setView(v, scroll = true) {
   const layout = $('.layout');
@@ -1116,13 +1189,21 @@ function setView(v, scroll = true) {
   v = validView(v);
   layout.dataset.view = v;
   $$('.layout .widget').forEach((p) => p.classList.toggle('pv-on', p.id === `w-${v}`));
-  $$('.phone-nav .pn-b').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  $$('.phone-nav .pn-b').forEach((b) => { b.classList.toggle('on', b.dataset.view === v); if (b.dataset.view === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   sessionStorage.setItem(`view:${slug}`, v);
   if (scroll && window.matchMedia('(max-width: 720px)').matches) window.scrollTo({ top: 0 });
 }
 // Red badge on a tab when something in it is down
 function updateNavBadges() {
-  const set = (k, n) => { const b = $(`.phone-nav [data-view="${k}"] .pn-badge`); if (b) { b.textContent = n ? String(n) : ''; b.classList.toggle('on', !!n); } };
+  const set = (k, n) => {
+    const b = $(`.phone-nav [data-view="${k}"] .pn-badge`);
+    if (!b) return;
+    b.textContent = n ? String(n) : ''; b.classList.toggle('on', !!n);
+    const btn = b.closest('.pn-b');
+    let sr = btn.querySelector('.pn-sr');
+    if (!sr) { sr = el('span', { class: 'sr-only pn-sr' }); btn.append(sr); }
+    sr.textContent = n ? `, ${n} need${n === 1 ? 's' : ''} attention` : '';
+  };
   set('home', S.health ? S.health.down.length : 0);
   set('services', S.svcHealth ? S.svcHealth.down.length : 0);
   set('notices', openNotices().length);
@@ -1183,7 +1264,7 @@ function showDownList(anchor) {
     h.down.map((n) => el('div', { class: 'down-i' }, el('i', { class: 'dot', 'data-state': 'down' }), n))));
 }
 function statusbar() {
-  return el('footer', { class: 'statusbar' }, el('span', { class: 'sb-status' }), el('span', { class: 'sb-right muted', title: `Commit ${S.info.build.sha}` }, `build ${S.info.build.number}`));
+  return el('footer', { class: 'statusbar', 'aria-label': 'Status' }, el('span', { class: 'sb-status' }), el('span', { class: 'sb-right muted', title: `Commit ${S.info.build.sha}` }, `build ${S.info.build.number}`));
 }
 
 // ------------------------------------------------------------------ apps
@@ -1231,7 +1312,7 @@ function tile(item, ctx = 'top') {
     el('div', { class: 'tile-text' }, el('div', { class: 'tile-label' }, item.name), item.description ? el('div', { class: 'tile-desc' }, item.description) : null,
       isFolder ? el('div', { class: 'tile-desc' }, `${(item.items || []).length} apps`) : null));
   if (S.editing) {
-    t.append(el('span', { class: 'tile-del', title: 'Delete', onclick: (e) => {
+    t.append(el('span', { class: 'tile-del', title: 'Delete', 'aria-hidden': 'true', onclick: (e) => {
       e.preventDefault(); e.stopPropagation();
       deleteItem(item.id);
     } }, '×'));
@@ -1246,6 +1327,15 @@ function tile(item, ctx = 'top') {
   });
   longPress(t);
   if (S.editing) dnd(t, item);
+  // Keyboard (menu key or Shift+F10), and right-click while editing: the same quick actions
+  t.addEventListener('contextmenu', (e) => {
+    const keyboard = !e.pointerType || (e.pointerType !== 'mouse' && e.pointerType !== 'touch' && e.pointerType !== 'pen');
+    if (!keyboard && !(S.editing && e.pointerType === 'mouse')) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const st = ($(`[data-dot="${CSS.escape(item.id)}"]`, t) || {}).dataset || {};
+    if (S.me.canEdit) tileMenu(t, item.id);
+    else if (['down', 'warn'].includes(st.state)) dotInfo(item.id, t);
+  });
   return t;
 }
 
@@ -1305,6 +1395,7 @@ function longPress(t) {
   t.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) cancel(); });
   ['pointerup', 'pointerleave', 'pointercancel', 'dragstart'].forEach((ev) => t.addEventListener(ev, () => timer && cancel()));
   t.addEventListener('contextmenu', (e) => {
+    if (!e.pointerType || (e.pointerType !== 'mouse' && e.pointerType !== 'touch' && e.pointerType !== 'pen')) return; // keyboard: handled in tile()
     if (timer || e.pointerType !== 'mouse') { e.preventDefault(); return; }
     // Right-click on a computer: same quick actions
     if (!e.shiftKey) { e.preventDefault(); tileMenu(t, t.dataset.id); }
@@ -1320,7 +1411,7 @@ export function renderApps() {
     grid.append(el('button', { class: 'tile add-tile', onclick: () => editApp(null) }, el('div', { class: 'tile-icon' }, svg(ICONS.plus)), el('div', { class: 'tile-text' }, el('div', { class: 'tile-label' }, 'Add app'))));
   }
   if (!items.length && !S.editing) {
-    grid.append(el('div', { class: 'empty panel' }, el('h3', {}, 'No apps yet'),
+    grid.append(el('div', { class: 'empty panel' }, el('h2', { class: 'h3' }, 'No apps yet'),
       el('p', { class: 'muted' }, S.me.canEdit ? 'Tap the pencil, then paste a web address or pick one of your Docker containers. You can also import Heimdall from Settings → Import.' : 'Log in to add apps.')));
   }
   renderSuggestions();
@@ -1518,7 +1609,7 @@ function openFolder(id) {
   const title = S.editing
     ? el('input', { class: 'folder-name-input', value: f.item.name, oninput: (e) => { f.item.name = e.target.value; save(); }, onchange: renderApps })
     : f.item.name;
-  folderModal = modal({ title: '', className: 'folder-modal', body: el('div', {}, el('div', { class: 'folder-title' }, title), el('div', { class: 'apps-grid folder-grid' }),
+  folderModal = modal({ title: '', label: `Folder: ${f.item.name}`, className: 'folder-modal', body: el('div', {}, el('div', { class: 'folder-title' }, title), el('div', { class: 'apps-grid folder-grid' }),
     S.editing ? el('div', { class: 'folder-dropout' }, 'Drop here to move out of the folder') : null),
   onClose: () => { openFolderId = null; folderModal = null; renderApps(); } });
   refreshFolder();
@@ -1586,8 +1677,20 @@ function tileMenu(t, id) {
   const folders = S.cfg.items.filter((x) => x.type === 'folder' && x.id !== (f.folder && f.folder.id));
   const st = S.status[id] || {};
   const isLink = st.kind === 'link' || it.kind === 'link';
+  const move = (d) => () => {
+    const j = f.index + d;
+    if (j < 0 || j >= f.arr.length) return;
+    f.arr.splice(f.index, 1); f.arr.splice(j, 0, it);
+    save(); if (f.folder) refreshFolder(); else renderApps();
+    announce(`${it.name} moved ${d < 0 ? 'earlier' : 'later'}, position ${j + 1} of ${f.arr.length}`);
+    setTimeout(() => { const n = $(`.tile[data-id="${CSS.escape(id)}"]`); if (n) n.focus(); }, 30);
+  };
+  const down = ['down', 'warn'].includes((t.querySelector('.dot') || { dataset: {} }).dataset.state);
   return popover(t, [
     { node: el('div', { class: 'pop-h' }, it.name) },
+    down ? { label: 'Why is it offline?', icon: ICONS.pulse, run: () => dotInfo(id, t) } : null,
+    f.index > 0 ? { label: 'Move earlier', icon: ICONS.chevL, run: move(-1) } : null,
+    f.index < f.arr.length - 1 ? { label: 'Move later', icon: ICONS.chevR, run: move(1) } : null,
     !isFolder ? { label: 'Edit', icon: ICONS.edit, run: () => editApp(id) } : { label: 'Open folder', icon: ICONS.folder, run: () => openFolder(id) },
     !isFolder ? { label: 'Move to folder', icon: ICONS.folder, sub: [
       f.folder ? { label: 'Main screen', icon: ICONS.grid, run: () => moveItem(id, '') } : null,
@@ -1804,13 +1907,14 @@ function applyStatus() {
     if (S.cfg.appearance.statusDots === false) continue;
     $$(`[data-dot="${CSS.escape(a.id)}"]`).forEach((d) => {
       d.dataset.state = state;
+      d.replaceChildren(el('span', { class: 'sr-only' }, state === 'up' ? ', online' : state === 'down' ? ', offline' : ', needs attention'));
       d.title = [s.via && s.via !== 'http' ? (s.via === 'tcp' ? 'port check' : 'ping') : '', s.code ? `HTTP ${s.code}` : s.error || s.detail || '', s.ms != null ? `${s.ms} ms` : '', s.container ? `container ${s.container.name}: ${s.container.status || s.container.state}` : ''].filter(Boolean).join(' · ');
     });
   }
   // Folder dot: warn if anything inside is down
   for (const f of S.cfg.appearance.statusDots === false ? [] : S.cfg.items.filter((x) => x.type === 'folder')) {
     const anyDown = (f.items || []).some((a) => down.includes(a.name));
-    $$(`[data-dot="${CSS.escape(f.id)}"]`).forEach((d) => (d.dataset.state = anyDown ? 'down' : ''));
+    $$(`[data-dot="${CSS.escape(f.id)}"]`).forEach((d) => { d.dataset.state = anyDown ? 'down' : ''; d.replaceChildren(anyDown ? el('span', { class: 'sr-only' }, ', something inside is offline') : ''); });
   }
   const sb = $('.statusbar .sb-status');
   const jarvis = S.cfg.theme === 'jarvis';
@@ -1831,7 +1935,15 @@ function applyStatus() {
     ts.querySelector('.ts-long').textContent = long;
     ts.querySelector('.ts-short').textContent = short;
     ts.title = down.length ? `Offline: ${down.join(', ')}` : `${up} of ${total} online`;
+    ts.setAttribute('aria-label', `${down.length ? `${down.length} offline: ${down.join(', ')}` : `All ${total} online`}. Show the list`);
     ts.dataset.state = down.length ? 'down' : 'ok';
+  }
+  // Tell screen-reader users when something goes down or comes back (not on the first load)
+  if (S.health && total) {
+    const was = S.health.down || [];
+    const gone = down.filter((n) => !was.includes(n)), back = was.filter((n) => !down.includes(n) && allApps().some((x) => x.name === n));
+    if (gone.length) announce(`${gone.join(', ')} ${gone.length > 1 ? 'are' : 'is'} offline`, true);
+    if (back.length) announce(`${back.join(', ')} ${back.length > 1 ? 'are' : 'is'} back online`);
   }
   S.health = { up, total, down };
   renderBriefing();
@@ -1858,10 +1970,10 @@ function startTimers() {
 export function reloadWidgets() { S.station = null; loadStation(); loadWeather(); loadCalendar(); loadStats(); loadDocker(); loadStatus(); loadServices(); loadNotices(); loadHam(); }
 
 function bootSequence() {
-  if (S.cfg.theme !== 'jarvis' || sessionStorage.getItem('booted-' + slug)) return;
+  if (S.cfg.theme !== 'jarvis' || sessionStorage.getItem('booted-' + slug) || document.documentElement.classList.contains('reduce-motion')) return;
   sessionStorage.setItem('booted-' + slug, '1');
   const lines = ['INITIALIZING J.A.R.V.I.S. INTERFACE', 'ESTABLISHING SECURE LINK…', 'LOADING SUBSYSTEMS', `${allApps().length} MODULES ONLINE`, 'WELCOME BACK'];
-  const box = el('div', { class: 'boot' }, el('div', { class: 'boot-ring' }), el('div', { class: 'boot-lines' }));
+  const box = el('div', { class: 'boot', 'aria-hidden': 'true' }, el('div', { class: 'boot-ring' }), el('div', { class: 'boot-lines' }));
   document.body.append(box);
   lines.forEach((l, i) => setTimeout(() => $('.boot-lines', box).append(el('div', {}, '> ' + l)), 150 + i * 230));
   setTimeout(() => box.classList.add('done'), 1500);
