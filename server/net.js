@@ -44,7 +44,7 @@ function request(url, { method = 'GET', timeout = 8000, maxBytes = 5e6, insecure
         if (size > maxBytes) { req.destroy(new Error('response too large')); return; }
         chunks.push(c);
       });
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks), ms: Date.now() - started, url: u.toString() }));
+      res.on('end', () => resolve({ status: res.statusCode, statusMessage: res.statusMessage || '', headers: res.headers, body: Buffer.concat(chunks), ms: Date.now() - started, url: u.toString() }));
       res.on('error', reject);
     });
     req.setTimeout(timeout, () => req.destroy(new Error('timeout')));

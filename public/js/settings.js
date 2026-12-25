@@ -690,11 +690,37 @@ function editService(orig, onSave) {
       if (m.nodes === undefined) m.nodes = true;
       if (m.stopped === undefined) m.stopped = true;
       fields.replaceChildren(
-        el('p', { class: 'muted small' }, 'Shows nodes, VMs and LXC containers. In Proxmox: Datacenter → Permissions → API Tokens → Add. Give the token the PVEAuditor role on / (read-only), and untick “Privilege Separation” or give the token itself that role.'),
+        el('p', { class: 'muted small' }, 'Shows nodes, VMs and LXC containers, read-only.'),
+        el('details', { class: 'pve-steps small', open: isNew || null },
+          el('summary', {}, 'How to make the token in Proxmox'),
+          el('ol', {},
+            el('li', {}, 'Datacenter → Permissions → API Tokens → Add.'),
+            el('li', {}, 'User: root@pam (or your own user). Token ID: dashboard.'),
+            el('li', {}, 'Untick “Privilege Separation”, then Add.'),
+            el('li', {}, 'Copy the Token ID (like root@pam!dashboard) and the Secret into the boxes below. The secret is shown only once.'),
+            el('li', {}, 'Left “Privilege Separation” ticked? Also go to Datacenter → Permissions → Add → API Token Permission: path /, your token, role PVEAuditor.'))),
         el('div', { class: 'grid2' },
-          field('Proxmox address', inp('url', { placeholder: 'https://192.168.1.10:8006' })),
+          field('Proxmox address', inp('url', { placeholder: 'https://192.168.1.10:8006' }), 'What you open Proxmox with. https and port 8006 are added if missing.'),
           field('Heading', inp('name', { placeholder: 'Proxmox' }))),
-        field('API token', inp('token', { type: 'password', autocomplete: 'off', placeholder: 'root@pam!dashboard=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' }), 'Token ID and secret together: user@realm!tokenname=secret'),
+        (() => {
+          // Legacy entries kept "user@realm!name=secret" in one secret box
+          const old = !m.tokenId && /^(?:PVEAPIToken=)?([^\s=]+![^\s=]+)=(.+)$/i.exec(m.token || '');
+          if (old) { m.tokenId = old[1]; m.token = old[2]; }
+          const legacy = !m.tokenId && m.token === '•';
+          const idIn = inp('tokenId', { placeholder: 'root@pam!dashboard', autocomplete: 'off', spellcheck: 'false' });
+          const secIn = inp('token', { type: 'password', autocomplete: 'off', placeholder: legacy ? 'saved (ID and secret together)' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' });
+          // Pasted the whole thing into one box: split it
+          const split = (e) => {
+            const v = e.target.value.trim().replace(/^PVEAPIToken=/i, '');
+            const mm = /^([^\s=]+![^\s=]+)\s*[=:\s]\s*([0-9a-f-]{20,})$/i.exec(v);
+            if (!mm) return;
+            m.tokenId = idIn.value = mm[1]; m.token = secIn.value = mm[2];
+          };
+          idIn.addEventListener('input', split); secIn.addEventListener('input', split);
+          return el('div', { class: 'grid2' },
+            field('Token ID', idIn, 'user@realm!tokenname'),
+            field('Secret', secIn, legacy ? 'Saved. Type a new secret only to change it.' : 'The long code shown once when the token was made.'));
+        })(),
         field('Only these VMs / LXCs (optional)', inp('only', { placeholder: 'names or IDs: plex, 101, homeassistant' })),
         el('div', { class: 'grid2' },
           toggle('Show nodes', m.nodes !== false, (v) => (m.nodes = v)),

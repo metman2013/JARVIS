@@ -113,14 +113,63 @@ async function kuma({ url, slug, only }) {
   return rows;
 }
 
-// Proxmox VE: url = https://pve:8006, token = "user@pam!tokenid=secret-uuid" (a read-only PVEAuditor token is enough).
-async function proxmox({ url, token, only, nodes = true, stopped = true }) {
-  if (!base(url) || !token) throw new Error('set the Proxmox address and API token');
-  const tok = String(token).trim().replace(/^PVEAPIToken=/i, '');
-  const r = await json(`${base(url)}/api2/json/cluster/resources`, { Authorization: `PVEAPIToken=${tok}` });
+// Proxmox VE: url = https://pve:8006; tokenId = "user@pam!name" and token = the secret UUID
+// (or, from older setups, token = "user@pam!name=secret"). A read-only PVEAuditor token is enough.
+// Proxmox only speaks https, on port 8006 unless a proxy sits in front.
+function proxmoxUrl(url) {
+  let u = String(url || '').trim().replace(/\/+$/, '').replace(/\/api2(\/.*)?$/, '').replace(/\/#.*$/, '');
+  if (!u) return '';
+  const hadScheme = /^https?:\/\//i.test(u);
+  if (!hadScheme) u = 'https://' + u;
+  try {
+    const p = new URL(u);
+    if (p.port === '8006' || (!hadScheme && !p.port)) { p.protocol = 'https:'; if (!p.port) p.port = '8006'; }
+    return p.toString().replace(/\/+$/, '');
+  } catch { return u; }
+}
+function proxmoxToken(tokenId, token) {
+  let id = String(tokenId || '').trim().replace(/^PVEAPIToken=/i, ''), secret = String(token || '').trim().replace(/^PVEAPIToken=/i, '');
+  // Whole "user@realm!name=secret" pasted into either box
+  for (const v of [secret, id]) { const m = /^([^\s=]+![^\s=]+)\s*[=:\s]\s*([0-9a-f-]{20,})$/i.exec(v); if (m) { id = m[1]; secret = m[2]; break; } }
+  if (!id && !secret) throw new Error('enter the API token ID and secret');
+  if (!id) throw new Error('enter the Token ID too, e.g. root@pam!dashboard (shown in Proxmox under Datacenter → Permissions → API Tokens)');
+  if (!id.includes('!')) throw new Error(id.includes('@') ? `the Token ID needs the token name after a “!”, e.g. ${id}!dashboard` : `the Token ID needs the user and realm too, e.g. root@pam!${id}`);
+  if (!id.split('!')[0].includes('@')) throw new Error(`the Token ID needs the realm after the user, e.g. ${id.split('!')[0]}@pam!${id.split('!')[1]}`);
+  if (!secret) throw new Error('enter the secret: the long code Proxmox showed once when the token was made');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(secret)) throw new Error('that secret doesn’t look right: it’s a code like 1a2b3c4d-1111-2222-3333-444455556666, shown only once when the token was made. If it’s lost, remove the token in Proxmox and add it again.');
+  return `${id}=${secret}`;
+}
+async function proxmox({ url, token, tokenId, only, nodes = true, stopped = true }) {
+  const b = proxmoxUrl(url);
+  if (!b) throw new Error('set the Proxmox address, e.g. https://192.168.1.10:8006');
+  const tok = proxmoxToken(tokenId, token);
+  const who = tok.split('=')[0];
+  let r;
+  try { r = await request(`${b}/api2/json/cluster/resources`, { headers: { Accept: 'application/json', Authorization: `PVEAPIToken=${tok}` }, timeout: 8000 }); }
+  catch (e) {
+    if (e.code === 'ECONNREFUSED') throw new Error(`nothing answered at ${b}. Proxmox listens on port 8006 (https), e.g. https://192.168.1.10:8006`);
+    if (e.code === 'ECONNRESET' || /hang up|EPROTO|wrong version/i.test(e.message)) throw new Error(`the connection was dropped. Make sure the address starts with https:// (Proxmox doesn’t speak plain http): ${b}`);
+    throw e;
+  }
+  const why = String(r.statusMessage || '');
+  if (r.status === 401) {
+    if (/no such token/i.test(why)) throw new Error(`Proxmox doesn’t know the token “${who}”. Check the spelling of the user, realm and token name (Datacenter → Permissions → API Tokens).`);
+    if (/invalid token value/i.test(why)) throw new Error(`the secret doesn’t match the token “${who}”. The secret is shown only once; if it’s lost, remove the token and add it again.`);
+    if (/expired/i.test(why)) throw new Error(`the token “${who}” has expired. Edit it in Proxmox and clear the expiry date.`);
+    throw new Error(`Proxmox refused the token “${who}”${why ? ` (${why})` : ''}. Check the Token ID and secret.`);
+  }
+  if (r.status === 403) throw new Error(`the token “${who}” works but isn’t allowed to read the cluster. Give it the PVEAuditor role on “/” (see below).`);
+  if (r.status === 404) throw new Error(`no Proxmox API at ${b}. Use the address you open Proxmox with, e.g. https://192.168.1.10:8006`);
+  if (r.status === 501 || r.status === 400) throw new Error(`Proxmox wants https: use https://${b.replace(/^https?:\/\//, '')}`);
+  if (r.status >= 400) throw new Error(`HTTP ${r.status}${why ? ` ${why}` : ''}`);
+  let data;
+  try { data = JSON.parse(r.body.toString('utf8')).data; } catch { throw new Error(`${b} answered, but it isn’t the Proxmox API. Check the address and port (8006).`); }
+  // A token with Privilege Separation and no permissions of its own logs in fine but sees nothing
+  if (!Array.isArray(data) || !data.length) throw new Error(`the token “${who}” logged in but can’t see anything. In Proxmox, either edit the token and untick “Privilege Separation”, or go to Datacenter → Permissions → Add → API Token Permission: path “/”, token ${who}, role PVEAuditor.`);
+  const r2 = { data };
   const want = names(only);
   const rows = [];
-  for (const x of r.data || []) {
+  for (const x of r2.data || []) {
     if (x.type === 'node' && nodes) {
       rows.push({ name: x.node, kind: 'node', state: x.status === 'online' ? 'up' : 'down', value: x.status === 'online' ? `CPU ${Math.round((x.cpu || 0) * 100)}% · RAM ${pct(x.mem, x.maxmem)}` : 'offline', detail: x.status === 'online' ? `node · CPU ${Math.round((x.cpu || 0) * 100)}% · RAM ${pct(x.mem, x.maxmem)}` : 'node offline' });
     } else if (x.type === 'qemu' || x.type === 'lxc') {
